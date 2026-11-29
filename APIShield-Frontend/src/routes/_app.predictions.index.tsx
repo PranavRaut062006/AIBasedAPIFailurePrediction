@@ -4,9 +4,9 @@ import { useMemo, useState } from "react";
 import { Loader2, Play } from "lucide-react";
 import { toast } from "sonner";
 import { predictionsQo, apisQo, qk } from "@/lib/queries";
-import { services } from "@/lib/services";
+import { isDemo, services } from "@/lib/services";
 import type { Prediction, RiskLevel } from "@/lib/types";
-import { pct } from "@/lib/format";
+import { pct, resolveApiName } from "@/lib/format";
 import { RelTime, DemoTag, EmptyState, HealthBadge, PageHeader, Panel, RiskBadge  } from "@/components/shared";
 import { PageError, PagePending } from "@/components/layout";
 import { Button } from "@/components/ui/button";
@@ -45,6 +45,11 @@ function PredictionsPage() {
 
   const list: Prediction[] = Array.isArray(predictions) ? predictions : (predictions as any)?.items && Array.isArray((predictions as any).items) ? (predictions as any).items : [];
 
+  const apiNameById = useMemo(
+    () => new Map(apis.map((a) => [a.id, a.name])),
+    [apis],
+  );
+
   const filtered = useMemo(
     () =>
       list.filter(
@@ -61,7 +66,7 @@ function PredictionsPage() {
         actions={
           <div className="flex items-center gap-2">
             <RunPredictionDialog apis={apis} />
-            <DemoTag>ML Model Inference</DemoTag>
+            {isDemo && <DemoTag>Demo inference</DemoTag>}
           </div>
         }
       />
@@ -113,7 +118,9 @@ function PredictionsPage() {
               {filtered.map((p) => (
                 <TableRow key={p.id}>
                   <TableCell>
-                    <Link to="/predictions/$id" params={{ id: p.id }} className="text-sm font-medium hover:underline">{p.apiName}</Link>
+                    <Link to="/predictions/$id" params={{ id: p.id }} className="text-sm font-medium hover:underline">
+                      {resolveApiName(apiNameById, p.apiId, p.apiName)}
+                    </Link>
                   </TableCell>
                   <TableCell><HealthBadge status={p.currentHealth} /></TableCell>
                   <TableCell className="font-mono text-sm tabular-nums">{pct(p.probability, 1)}</TableCell>

@@ -9,10 +9,14 @@ import type {
   ApiEndpointInput,
   DeploymentStatus,
   ExperimentRun,
+  ExplanationMethod,
+  FairnessReport,
+  FeatureContribution,
   HistoryEvent,
   MetricPoint,
   MonitoringReportSummary,
   Prediction,
+  PredictionExplanationResult,
   RegisteredModel,
   RootCauseAnalysis,
   RunStatus,
@@ -21,6 +25,8 @@ import type {
   TestRequest,
   TestResult,
   TimeRange,
+  TrainingRunRequest,
+  TrainingRunResult,
   User,
 } from "./types";
 
@@ -101,10 +107,29 @@ async function http<T>(path: string, init?: RequestInit): Promise<T> {
 
 let settingsState: Settings = {
   profile: { name: "Demo User", email: "demo@apishield.dev" },
-  monitoring: { defaultInterval: 60, defaultRange: "24h", compactTables: false },
-  notifications: { email: true, highRisk: true, failures: true, latency: false },
+  monitoring: {
+    defaultInterval: 60,
+    defaultRange: "24h",
+    compactTables: false,
+    latencyWarningThresholdMs: 1000,
+    errorRateThresholdPercent: 5,
+    availabilityTargetPercent: 99,
+  },
+  notifications: {
+    email: true,
+    highRisk: true,
+    failures: true,
+    latency: false,
+    alertCooldownMinutes: 15,
+    webhookUrl: null,
+  },
   app: { timezone: "UTC" },
-  ml: { horizonMin: 15, riskThreshold: 0.7, modelVersion: "xgb-failure v4" },
+  ml: {
+    horizonMin: 15,
+    riskThreshold: 0.7,
+    modelVersion: "xgb-failure v4",
+    enableAutoDiagnostics: true,
+  },
 };
 
 function simulateTest(req: TestRequest, apiId?: string): TestResult {
@@ -238,6 +263,26 @@ const mock = {
       db.predictions.unshift(newPred);
       return newPred;
     },
+    async explain(id: string, method: ExplanationMethod = "shap"): Promise<PredictionExplanationResult> {
+      await delay();
+      const p = db.predictions.find((x) => x.id === id);
+      if (!p) throw new ServiceError("Prediction not found");
+      const baseFeatures = p.features.length > 0 ? p.features : db.featurePool(p.probability);
+      const scale = method === "lime" ? 0.92 : method === "heuristic" ? 0.85 : 1;
+      return {
+        predictionId: p.id,
+        apiId: p.apiId,
+        riskScore: Math.round(p.probability * 100),
+        provenance: "demo",
+        requestedMethod: method,
+        method,
+        isFallback: method !== "shap",
+        features: baseFeatures.map((f) => ({
+          ...f,
+          contribution: +(f.contribution * scale).toFixed(3),
+        })),
+      };
+    },
   },
   rca: {
     async list(): Promise<RootCauseAnalysis[]> { await delay(); return [...db.rcas]; },
@@ -262,7 +307,28 @@ const mock = {
     },
   },
   activity: { async list(): Promise<ActivityEvent[]> { await delay(); return db.activity.slice(0, 6); } },
-  experiments: { async list(): Promise<ExperimentRun[]> { await delay(); return [...db.experiments]; } },
+  experiments: {
+    async list(): Promise<ExperimentRun[]> { await delay(); return [...db.experiments]; },
+    async get(runId: string): Promise<ExperimentRun> {
+      await delay();
+      const found = db.experiments.find((e) => e.runId === runId || e.id === runId);
+      if (!found) throw new ServiceError("Experiment run not found");
+      return found;
+    },
+    async triggerTraining(req?: TrainingRunRequest): Promise<TrainingRunResult> {
+      await delay(400);
+      return {
+        success: true,
+        status: "promoted",
+        modelVersion: "v5-demo",
+        modelType: "XGBoost",
+        isPromoted: true,
+        candidateMetrics: { f1: 0.91, pr_auc: 0.94, precision: 0.9, recall: 0.92 },
+        baselineMetrics: { f1: 0.88, pr_auc: 0.91 },
+        reason: req?.apiId ? `Trained on API ${req.apiId} (demo)` : "Candidate outperformed baseline (demo)",
+      };
+    },
+  },
   models: {
     async list(): Promise<RegisteredModel[]> { await delay(); return [...db.models]; },
     async serving(): Promise<ServingModelStatus> {
@@ -278,6 +344,22 @@ const mock = {
         candidateMetrics: null,
         trainedAt: null,
         healthStatus: "healthy",
+      };
+    },
+    async fairness(): Promise<FairnessReport> {
+      await delay();
+      return {
+        status: "ok",
+        isSyntheticDemonstration: true,
+        libraries: { fairlearn: "demo", aif360: "demo" },
+        disclaimer: "Synthetic demonstration fairness evaluation across simulated endpoint tiers.",
+        evaluatedAt: new Date().toISOString(),
+        summary: { demographic_parity_difference: 0.03, equalized_odds_difference: 0.04 },
+        aif360Metrics: { disparate_impact: 0.96, statistical_parity_difference: -0.02 },
+        groups: {
+          "tier_a": { selection_rate: 0.24, accuracy: 0.93 },
+          "tier_b": { selection_rate: 0.21, accuracy: 0.91 },
+        },
       };
     },
   },
@@ -342,6 +424,14 @@ function mapKeyValueList(raw: unknown): ApiEndpoint["queryParams"] {
     }));
 }
 
+function toFrontendRiskScore(backendValue: unknown): number | null {
+  if (typeof backendValue !== "number" || !Number.isFinite(backendValue)) {
+    return null;
+  }
+  const clamped = Math.min(100, Math.max(0, backendValue));
+  return Math.round((clamped / 100) * 10000) / 10000;
+}
+
 export function mapApiResponse(a: any): ApiEndpoint {
   const rawThreshold = a.riskThreshold ?? a.risk_threshold;
   return {
@@ -368,7 +458,7 @@ export function mapApiResponse(a: any): ApiEndpoint {
     lastLatencyMs: a.lastLatencyMs ?? a.last_latency_ms ?? null,
     lastCheckedAt: a.lastCheckedAt ?? a.last_checked_at ?? null,
     risk: a.risk || "unknown",
-    riskScore: a.riskScore ?? a.risk_score ?? null,
+    riskScore: toFrontendRiskScore(a.riskScore ?? a.risk_score),
     createdAt: a.createdAt || a.created_at || new Date().toISOString(),
   };
 }
@@ -498,7 +588,96 @@ function numOrNull(val: unknown): number | null {
   return typeof val === "number" && Number.isFinite(val) ? val : null;
 }
 
+export function mapSettingsResponse(backend: any): Settings {
+  const alertCooldown = backend?.alert_cooldown_minutes ?? backend?.alertCooldownMinutes;
+  const latencyWarn = backend?.latency_warning_threshold_ms ?? backend?.latencyWarningThresholdMs;
+  const errorRate = backend?.error_rate_threshold_percent ?? backend?.errorRateThresholdPercent;
+  const availability = backend?.availability_target_percent ?? backend?.availabilityTargetPercent;
+  const riskThreshold = backend?.risk_alert_threshold ?? backend?.riskAlertThreshold;
+  const autoDiag = backend?.enable_auto_diagnostics ?? backend?.enableAutoDiagnostics;
+  const webhook = backend?.webhook_url ?? backend?.webhookUrl;
+
+  return {
+    profile: { name: "", email: "" },
+    monitoring: {
+      defaultInterval: 60,
+      defaultRange: "24h",
+      compactTables: false,
+      latencyWarningThresholdMs:
+        typeof latencyWarn === "number" && Number.isFinite(latencyWarn) ? latencyWarn : 1000,
+      errorRateThresholdPercent:
+        typeof errorRate === "number" && Number.isFinite(errorRate) ? errorRate : 5,
+      availabilityTargetPercent:
+        typeof availability === "number" && Number.isFinite(availability) ? availability : 99,
+    },
+    notifications: {
+      email: false,
+      highRisk: false,
+      failures: false,
+      latency: false,
+      alertCooldownMinutes:
+        typeof alertCooldown === "number" && Number.isFinite(alertCooldown) ? alertCooldown : 15,
+      webhookUrl: typeof webhook === "string" && webhook.trim() ? webhook.trim() : null,
+    },
+    app: { timezone: "UTC" },
+    ml: {
+      horizonMin: 15,
+      riskThreshold: toFrontendRiskThreshold(riskThreshold),
+      modelVersion: "",
+      enableAutoDiagnostics: typeof autoDiag === "boolean" ? autoDiag : true,
+    },
+  };
+}
+
+export function mapSettingsRequest(s: Settings): Record<string, unknown> {
+  const rawWebhook = s.notifications?.webhookUrl?.trim();
+  return {
+    alert_cooldown_minutes: Math.round(s.notifications?.alertCooldownMinutes ?? 15),
+    latency_warning_threshold_ms: s.monitoring?.latencyWarningThresholdMs ?? 1000,
+    error_rate_threshold_percent: s.monitoring?.errorRateThresholdPercent ?? 5,
+    availability_target_percent: s.monitoring?.availabilityTargetPercent ?? 99,
+    risk_alert_threshold: toBackendRiskThreshold(s.ml?.riskThreshold),
+    enable_auto_diagnostics: s.ml?.enableAutoDiagnostics ?? true,
+    webhook_url: rawWebhook ? rawWebhook : null,
+  };
+}
+
 // HTTP implementation for the FastAPI backend. Never falls back to mock data.
+function mapExplanationFeatures(topFeatures: any[]): FeatureContribution[] {
+  return topFeatures.map((f: any) => ({
+    feature: String(f.feature ?? ""),
+    value: `${f.observed_value ?? ""}`,
+    contribution: f.direction === "increases_risk" ? Number(f.attribution_score ?? 0) : -Number(f.attribution_score ?? 0),
+  }));
+}
+
+function mapExperimentRun(r: any): ExperimentRun {
+  const m = r.metrics && typeof r.metrics === "object" ? r.metrics : null;
+  const hasMetrics = m && Object.keys(m).length > 0;
+  return {
+    id: String(r.run_id ?? r.runId ?? ""),
+    runId: String(r.run_id ?? r.runId ?? ""),
+    name: String(r.experiment_name ?? r.experimentName ?? "APIShield"),
+    modelType: String(r.model_type ?? r.modelType ?? r.model_version ?? "Unknown"),
+    datasetVersion: String(r.params?.dataset_version ?? r.params?.dataset_path ?? "—"),
+    params: r.params && typeof r.params === "object" ? r.params : {},
+    startedAt: String(r.timestamp ?? new Date().toISOString()),
+    status: mapRunStatus(r.status),
+    isPromoted: Boolean(r.is_promoted ?? r.isPromoted ?? false),
+    promotionStatus: r.promotion_status ?? r.promotionStatus ?? null,
+    backend: String(r.backend ?? "mlflow_native"),
+    metrics: hasMetrics
+      ? {
+          precision: numOrNull(m.precision),
+          recall: numOrNull(m.recall),
+          f1: numOrNull(m.f1 ?? m.f1_score),
+          prAuc: numOrNull(m.pr_auc ?? m.prAuc),
+        }
+      : null,
+    artifacts: r.artifact_uri ? [String(r.artifact_uri)] : [],
+  };
+}
+
 const remote: typeof mock = {
   auth: {
     login: (email, password) =>
@@ -566,7 +745,7 @@ const remote: typeof mock = {
       return items.map((p: any) => ({
         id: p.id,
         apiId: p.api_id || p.apiId || "",
-        apiName: p.apiName || p.api_name || "API Endpoint",
+        apiName: p.apiName || p.api_name || "",
         currentHealth: p.currentHealth || "healthy",
         probability: typeof p.probability === "number" ? p.probability : (p.risk_score != null ? p.risk_score / 100 : 0),
         risk: p.risk || p.risk_level || "low",
@@ -578,20 +757,16 @@ const remote: typeof mock = {
       }));
     },
     get: async (id: string) => {
-      const p = await http<any>(`/api/v1/predictions/${id}`);
+      const p = await http<any>(`/api/v1/predictions/${encodeURIComponent(id)}`);
       const explanation = p.explanation;
       const topFeatures = explanation?.top_contributing_features || [];
       const features = topFeatures.length > 0
-        ? topFeatures.map((f: any) => ({
-            feature: f.feature,
-            value: `${f.observed_value}`,
-            contribution: f.direction === "increases_risk" ? f.attribution_score : -f.attribution_score,
-          }))
+        ? mapExplanationFeatures(topFeatures)
         : (Array.isArray(p.features) ? p.features : []);
       return {
         id: p.id,
         apiId: p.api_id || p.apiId || "",
-        apiName: p.apiName || p.api_name || "API Endpoint",
+        apiName: p.apiName || p.api_name || "",
         currentHealth: p.currentHealth || "healthy",
         probability: typeof p.probability === "number" ? p.probability : (p.risk_score != null ? p.risk_score / 100 : 0),
         risk: p.risk || p.risk_level || "low",
@@ -600,6 +775,25 @@ const remote: typeof mock = {
         modelVersion: p.modelVersion || p.model_version || "xgb-failure v4",
         features,
         simulated: p.provenance === "demo" || p.simulated || false,
+      };
+    },
+    explain: async (id: string, method: ExplanationMethod = "shap"): Promise<PredictionExplanationResult> => {
+      const res = await http<any>(
+        `/api/v1/predictions/${encodeURIComponent(id)}/explanation?method=${encodeURIComponent(method)}`,
+      );
+      const explanation = res.explanation ?? {};
+      const topFeatures = Array.isArray(explanation.top_contributing_features)
+        ? explanation.top_contributing_features
+        : [];
+      return {
+        predictionId: String(res.prediction_id ?? id),
+        apiId: String(res.api_id ?? ""),
+        riskScore: Number(res.risk_score ?? 0),
+        provenance: String(res.provenance ?? "unknown"),
+        requestedMethod: (res.requested_method ?? method) as ExplanationMethod,
+        method: String(explanation.method ?? method),
+        isFallback: Boolean(explanation.is_fallback ?? false),
+        features: mapExplanationFeatures(topFeatures),
       };
     },
     predict: async (apiId: string, explainMethod = "shap"): Promise<Prediction> => {
@@ -618,7 +812,7 @@ const remote: typeof mock = {
       return {
         id: p.id,
         apiId: p.api_id || p.apiId || apiId,
-        apiName: p.apiName || p.api_name || "API Endpoint",
+        apiName: p.apiName || p.api_name || "",
         currentHealth: p.currentHealth || "healthy",
         probability: typeof p.probability === "number" ? p.probability : (p.risk_score != null ? p.risk_score / 100 : 0.5),
         risk: p.risk || p.risk_level || "medium",
@@ -677,7 +871,7 @@ const remote: typeof mock = {
         title: a.title,
         severity: a.severity || "warning",
         apiId: a.api_id || a.apiId || "",
-        apiName: a.apiName || (a.title && a.title.includes(":") ? a.title.split(":").pop()?.trim() : "API Endpoint"),
+        apiName: a.apiName || a.api_name || "",
         type: a.type || a.source || "monitoring",
         description: a.description || "",
         trigger: a.trigger || a.fingerprint || "Threshold exceeded",
@@ -696,32 +890,30 @@ const remote: typeof mock = {
     list: async (): Promise<ExperimentRun[]> => {
       const res = await http<any>("/api/v1/ml/experiments");
       const items: any[] = Array.isArray(res) ? res : (res?.items ?? []);
-      return items.map((r) => {
-        const m = r.metrics && typeof r.metrics === "object" ? r.metrics : null;
-        const hasMetrics = m && Object.keys(m).length > 0;
-        return {
-          id: String(r.run_id ?? r.runId ?? ""),
-          runId: String(r.run_id ?? r.runId ?? ""),
-          name: String(r.experiment_name ?? r.experimentName ?? "APIShield"),
-          modelType: String(r.model_type ?? r.modelType ?? r.model_version ?? "Unknown"),
-          datasetVersion: String(r.params?.dataset_version ?? r.params?.dataset_path ?? "—"),
-          params: r.params && typeof r.params === "object" ? r.params : {},
-          startedAt: String(r.timestamp ?? new Date().toISOString()),
-          status: mapRunStatus(r.status),
-          isPromoted: Boolean(r.is_promoted ?? r.isPromoted ?? false),
-          promotionStatus: r.promotion_status ?? r.promotionStatus ?? null,
-          backend: String(r.backend ?? "mlflow_native"),
-          metrics: hasMetrics
-            ? {
-                precision: numOrNull(m.precision),
-                recall: numOrNull(m.recall),
-                f1: numOrNull(m.f1 ?? m.f1_score),
-                prAuc: numOrNull(m.pr_auc ?? m.prAuc),
-              }
-            : null,
-          artifacts: r.artifact_uri ? [String(r.artifact_uri)] : [],
-        };
+      return items.map(mapExperimentRun);
+    },
+    get: async (runId: string): Promise<ExperimentRun> => {
+      const r = await http<any>(`/api/v1/ml/experiments/${encodeURIComponent(runId)}`);
+      return mapExperimentRun(r);
+    },
+    triggerTraining: async (req?: TrainingRunRequest): Promise<TrainingRunResult> => {
+      const payload: Record<string, string | null> = {};
+      if (req?.datasetPath !== undefined) payload["dataset_path"] = req.datasetPath;
+      if (req?.apiId !== undefined) payload["api_id"] = req.apiId;
+      const res = await http<any>("/api/v1/ml/training-runs", {
+        method: "POST",
+        body: JSON.stringify(payload),
       });
+      return {
+        success: Boolean(res.success),
+        status: String(res.status ?? "unknown"),
+        modelVersion: res.model_version ?? res.modelVersion ?? null,
+        modelType: res.model_type ?? res.modelType ?? null,
+        isPromoted: res.is_promoted ?? res.isPromoted,
+        candidateMetrics: res.candidate_metrics ?? res.candidateMetrics ?? null,
+        baselineMetrics: res.baseline_metrics ?? res.baselineMetrics ?? null,
+        reason: res.reason ?? null,
+      };
     },
   },
   models: {
@@ -762,6 +954,19 @@ const remote: typeof mock = {
         candidateMetrics: s.candidate_metrics ?? s.candidateMetrics ?? null,
         trainedAt: s.trained_at ?? s.trainedAt ?? null,
         healthStatus: String(s.health_status ?? s.healthStatus ?? "unknown"),
+      };
+    },
+    fairness: async (): Promise<FairnessReport> => {
+      const f = await http<any>("/api/v1/ml/fairness-reports");
+      return {
+        status: String(f.status ?? "unknown"),
+        isSyntheticDemonstration: Boolean(f.is_synthetic_demonstration ?? f.isSyntheticDemonstration ?? false),
+        libraries: f.libraries && typeof f.libraries === "object" ? f.libraries : undefined,
+        disclaimer: String(f.disclaimer ?? ""),
+        evaluatedAt: String(f.evaluated_at ?? f.evaluatedAt ?? ""),
+        summary: f.summary && typeof f.summary === "object" ? f.summary : {},
+        aif360Metrics: f.aif360_metrics ?? f.aif360Metrics ?? undefined,
+        groups: f.groups && typeof f.groups === "object" ? f.groups : {},
       };
     },
   },
@@ -820,23 +1025,14 @@ const remote: typeof mock = {
   settings: {
     get: async () => {
       const backend = await http<any>("/api/v1/settings");
-      return {
-        ...settingsState,
-        ml: {
-          ...settingsState.ml,
-          riskThreshold: toFrontendRiskThreshold(backend?.riskAlertThreshold ?? backend?.risk_alert_threshold),
-        },
-      };
+      return mapSettingsResponse(backend);
     },
     save: async (s: Settings) => {
-      await http("/api/v1/settings", {
+      const updated = await http<any>("/api/v1/settings", {
         method: "PUT",
-        body: JSON.stringify({
-          risk_alert_threshold: toBackendRiskThreshold(s.ml?.riskThreshold),
-        }),
+        body: JSON.stringify(mapSettingsRequest(s)),
       });
-      settingsState = structuredClone(s);
-      return s;
+      return mapSettingsResponse(updated);
     },
   },
 };

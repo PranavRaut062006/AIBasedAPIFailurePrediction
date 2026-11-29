@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Plus, X } from "lucide-react";
+import { isDemo } from "@/lib/services";
 import type { ApiEndpoint, ApiEndpointInput, AuthType, HttpMethod, KeyValue } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -203,7 +204,9 @@ export function ApiForm({ api, onSubmit, saving, submitLabel }: { api?: ApiEndpo
               placeholder={api ? "Leave blank to keep the existing secret" : "Token or API key"}
               autoComplete="off"
             />
-            <p className="mt-1 text-xs text-muted-foreground">Stored securely and never displayed again. Simulated in this demo build.</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Stored securely and never displayed again.{isDemo ? " Simulated in this demo build." : ""}
+            </p>
           </div>
         </div>
       </Panel>

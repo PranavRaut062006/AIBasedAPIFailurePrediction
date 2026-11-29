@@ -285,8 +285,67 @@ export interface HistoryEvent {
 
 export interface Settings {
   profile: { name: string; email: string };
-  monitoring: { defaultInterval: number; defaultRange: TimeRange; compactTables: boolean };
-  notifications: { email: boolean; highRisk: boolean; failures: boolean; latency: boolean };
+  monitoring: {
+    defaultInterval: number;
+    defaultRange: TimeRange;
+    compactTables: boolean;
+    latencyWarningThresholdMs: number;
+    errorRateThresholdPercent: number;
+    availabilityTargetPercent: number;
+  };
+  notifications: {
+    email: boolean;
+    highRisk: boolean;
+    failures: boolean;
+    latency: boolean;
+    alertCooldownMinutes: number;
+    webhookUrl: string | null;
+  };
   app: { timezone: string };
-  ml: { horizonMin: number; riskThreshold: number; modelVersion: string };
+  ml: {
+    horizonMin: number;
+    riskThreshold: number;
+    modelVersion: string;
+    enableAutoDiagnostics: boolean;
+  };
+}
+
+export type ExplanationMethod = "shap" | "lime" | "heuristic";
+
+export interface PredictionExplanationResult {
+  predictionId: string;
+  apiId: string;
+  riskScore: number;
+  provenance: string;
+  requestedMethod: ExplanationMethod;
+  method: string;
+  isFallback: boolean;
+  features: FeatureContribution[];
+}
+
+export interface TrainingRunRequest {
+  datasetPath?: string | null | undefined;
+  apiId?: string | null | undefined;
+}
+
+export interface TrainingRunResult {
+  success: boolean;
+  status: string;
+  modelVersion?: string | null;
+  modelType?: string | null;
+  isPromoted?: boolean;
+  candidateMetrics?: Record<string, number | null> | null;
+  baselineMetrics?: Record<string, number | null> | null;
+  reason?: string | null;
+}
+
+export interface FairnessReport {
+  status: string;
+  isSyntheticDemonstration: boolean;
+  libraries?: Record<string, string>;
+  disclaimer: string;
+  evaluatedAt: string;
+  summary: Record<string, string | number | boolean | null>;
+  aif360Metrics?: Record<string, unknown>;
+  groups: Record<string, Record<string, unknown>>;
 }

@@ -4,7 +4,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { ArrowLeft, Pencil, ShieldAlert, Trash2 } from "lucide-react";
 import { alertsQo, apiQo, metricsQo, predictionsQo, qk } from "@/lib/queries";
-import { services } from "@/lib/services";
+import { isDemo, services } from "@/lib/services";
 import type { ApiEndpoint, TimeRange } from "@/lib/types";
 import { dateTime, ms, pct } from "@/lib/format";
 import { MetricChart, RangePicker } from "@/components/charts";
@@ -69,7 +69,7 @@ function ApiDetail() {
             <h1 className="truncate text-xl font-semibold tracking-tight">{api.name}</h1>
             <HealthBadge status={api.health} />
             <RiskBadge risk={api.risk} score={api.riskScore} />
-            <DemoTag>Simulated data</DemoTag>
+            {isDemo && <DemoTag>Simulated data</DemoTag>}
           </div>
           <p className="mt-1 truncate font-mono text-xs text-muted-foreground">
             <span className="mr-1.5 rounded bg-muted px-1 py-0.5 text-[10px] font-semibold">{api.method}</span>

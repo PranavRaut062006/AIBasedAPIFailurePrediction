@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { ShieldCheck } from "lucide-react";
+import { isDemo } from "@/lib/services";
 import { DemoTag } from "@/components/shared";
 
 /** Centered card shell shared by the demo authentication screens. */
@@ -20,15 +21,17 @@ export function AuthShell({ title, description, children, footer }: { title: str
               <h1 className="text-lg font-semibold tracking-tight">{title}</h1>
               {description && <p className="mt-1 text-sm text-muted-foreground">{description}</p>}
             </div>
-            <DemoTag>Demo</DemoTag>
+            {isDemo && <DemoTag>Demo</DemoTag>}
           </div>
           {children}
         </div>
         {footer && <div className="mt-4 text-center text-sm text-muted-foreground">{footer}</div>}
       </main>
-      <footer className="px-6 py-4 text-center text-xs text-muted-foreground">
-        Demonstration mode — accounts and emails shown here are simulated. No data is sent to a server.
-      </footer>
+      {isDemo && (
+        <footer className="px-6 py-4 text-center text-xs text-muted-foreground">
+          Demonstration mode — accounts and emails shown here are simulated. No data is sent to a server.
+        </footer>
+      )}
     </div>
   );
 }

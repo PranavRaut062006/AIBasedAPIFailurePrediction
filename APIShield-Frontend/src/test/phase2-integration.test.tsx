@@ -287,7 +287,7 @@ describe("Phase 2 — Authentication, Module Integrations & Forms", () => {
 
     await services.settings.save({ ...settings, ml: { ...settings.ml, riskThreshold: 0.7 } });
     const putCall = fetchMock.mock.calls.find(([, init]) => init?.method === "PUT") as [string, RequestInit];
-    expect(JSON.parse(String(putCall[1].body))).toEqual({ risk_alert_threshold: 70 });
+    expect(JSON.parse(String(putCall[1].body))).toMatchObject({ risk_alert_threshold: 70 });
   });
 
   it("Forms: ApiForm validates required fields and accepts 0..1 riskThreshold boundaries", async () => {

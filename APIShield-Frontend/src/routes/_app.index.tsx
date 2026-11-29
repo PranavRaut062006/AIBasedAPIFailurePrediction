@@ -40,6 +40,10 @@ const kindIcon = {
   alert: BellRing,
 } as const;
 
+export function countHighRiskApis(apis: { risk: string }[]): number {
+  return apis.filter((a) => a.risk === "high" || a.risk === "critical").length;
+}
+
 function Dashboard() {
   const { data: apis } = useSuspenseQuery({ ...apisQo() });
   const { data: alerts } = useSuspenseQuery({ ...alertsQo() });
@@ -64,7 +68,7 @@ function Dashboard() {
   const healthy = monitored.filter((a) => a.health === "healthy").length;
   const degraded = monitored.filter((a) => a.health === "degraded").length;
   const failing = monitored.filter((a) => a.health === "failing").length;
-  const highRisk = apis.filter((a) => a.risk === "high");
+  const highRiskCount = countHighRiskApis(apis);
   const latencies = monitored.map((a) => a.lastLatencyMs).filter((v): v is number => v != null);
   const avgLatency = latencies.length ? Math.round(latencies.reduce((s, v) => s + v, 0) / latencies.length) : null;
 
@@ -88,7 +92,7 @@ function Dashboard() {
         <MetricCard label="Healthy" value={healthy} icon={<CircleCheck className="size-4" />} t="success" />
         <MetricCard label="Degraded" value={degraded} icon={<TriangleAlert className="size-4" />} {...(degraded ? { t: "warning" as const } : {})} />
         <MetricCard label="Failing" value={failing} icon={<CircleX className="size-4" />} {...(failing ? { t: "danger" as const } : {})} />
-        <MetricCard label="High risk" value={highRisk.length} hint="Predicted failure risk" icon={<ShieldAlert className="size-4" />} t={highRisk.length ? "warning" : "success"} />
+        <MetricCard label="High risk" value={highRiskCount} hint="Predicted failure risk" icon={<ShieldAlert className="size-4" />} t={highRiskCount ? "warning" : "success"} />
       </div>
 
       <div className="mt-6 grid gap-4 lg:grid-cols-2">

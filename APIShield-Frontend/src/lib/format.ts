@@ -21,6 +21,23 @@ export function chartTick(iso: string, range: string) {
   return d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "UTC" });
 }
 
+export function resolveApiName(
+  apiNameById: ReadonlyMap<string, string>,
+  apiId: string | null | undefined,
+  explicitName?: string | null,
+  isLoadingApis = false,
+): string {
+  const trimmed = explicitName?.trim();
+  if (trimmed) return trimmed;
+  if (apiId) {
+    const matched = apiNameById.get(apiId);
+    if (matched) return matched;
+    if (isLoadingApis) return "Loading API…";
+    return "Unknown API";
+  }
+  return "Unknown API";
+}
+
 export function downloadCsv(filename: string, rows: Record<string, unknown>[]) {
   const firstRow = rows[0];
   if (!firstRow) return;
