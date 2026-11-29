@@ -9,7 +9,7 @@ import type { ApiEndpoint, TimeRange } from "@/lib/types";
 import { dateTime, ms, pct } from "@/lib/format";
 import { MetricChart, RangePicker } from "@/components/charts";
 import { TestHistory, TestRunner } from "@/components/test-runner";
-import { RelTime, ConfirmDialog, DemoTag, EmptyState, HealthBadge, KV, MetricCard, Panel, Pill, RiskBadge  } from "@/components/shared";
+import { RelTime, ConfirmDialog, DemoTag, EmptyState, ErrorState, HealthBadge, KV, LoadingRows, MetricCard, Panel, Pill, RiskBadge  } from "@/components/shared";
 import { PageError, PagePending } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -202,7 +202,19 @@ function ApiDetail() {
 
 function PerformanceTab({ apiId, maxLatencyMs }: { apiId: string; maxLatencyMs: number }) {
   const [range, setRange] = useState<TimeRange>("24h");
-  const { data: metrics } = useQuery({ ...metricsQo(apiId, range), placeholderData: keepPreviousData });
+  const { data: metrics, isPending, isError, error, refetch } = useQuery({
+    ...metricsQo(apiId, range),
+    placeholderData: keepPreviousData,
+    retry: false,
+  });
+
+  if (isPending) {
+    return <LoadingRows rows={5} />;
+  }
+
+  if (isError) {
+    return <ErrorState message={(error as Error)?.message} onRetry={() => refetch()} />;
+  }
 
   return (
     <div className="space-y-4">

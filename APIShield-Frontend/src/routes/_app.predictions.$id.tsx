@@ -1,4 +1,4 @@
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowLeft, ShieldAlert } from "lucide-react";
 import { predictionQo, rcasQo } from "@/lib/queries";
@@ -10,10 +10,7 @@ import { Button } from "@/components/ui/button";
 
 export const Route = createFileRoute("/_app/predictions/$id")({
   loader: ({ context, params }) =>
-    Promise.all([
-      context.queryClient.ensureQueryData(predictionQo(params.id)),
-      context.queryClient.ensureQueryData(rcasQo()),
-    ]),
+    context.queryClient.ensureQueryData(predictionQo(params.id)),
   pendingComponent: PagePending,
   errorComponent: PageError,
   head: () => ({
@@ -32,8 +29,8 @@ export const Route = createFileRoute("/_app/predictions/$id")({
 function PredictionDetail() {
   const { id } = Route.useParams();
   const { data: p } = useSuspenseQuery({ ...predictionQo(id) });
-  const { data: rcas } = useSuspenseQuery({ ...rcasQo() });
-  const rca = rcas.find((r) => r.predictionId === p.id);
+  const { data: rcas } = useQuery({ ...rcasQo(), retry: false });
+  const rca = rcas?.find((r) => r.predictionId === p.id);
 
   return (
     <>

@@ -1,7 +1,7 @@
 // Shared domain types. Mirror the future FastAPI response contracts.
 
 export type HealthStatus = "healthy" | "degraded" | "failing" | "unknown";
-export type RiskLevel = "low" | "medium" | "high" | "unknown";
+export type RiskLevel = "low" | "medium" | "high" | "critical" | "unknown";
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 export type AuthType = "none" | "bearer" | "api_key" | "basic";
 export type AlertSeverity = "critical" | "warning" | "info";
@@ -76,6 +76,7 @@ export interface TestRequest {
   queryParams: KeyValue[];
   headers: KeyValue[];
   authType: AuthType;
+  secret?: string | undefined;
   body?: string | undefined;
   expectedStatus: number;
   validationRule?: string | undefined;

@@ -20,7 +20,17 @@ import type {
   User,
 } from "./types";
 
-export class ServiceError extends Error {}
+export class ServiceError extends Error {
+  status?: number;
+  code?: string;
+
+  constructor(message: string, status?: number, code?: string) {
+    super(message);
+    this.name = "ServiceError";
+    if (status !== undefined) this.status = status;
+    if (code !== undefined) this.code = code;
+  }
+}
 
 const delay = (ms = 250) => new Promise((r) => setTimeout(r, ms));
 
@@ -33,7 +43,7 @@ function getCookie(name: string): string | null {
 async function http<T>(path: string, init?: RequestInit): Promise<T> {
   const method = (init?.method || "GET").toUpperCase();
   const headers: Record<string, string> = {
-    "Content-Type": "application/json",
+    ...(init?.body !== undefined ? { "Content-Type": "application/json" } : {}),
     ...((init?.headers as Record<string, string>) ?? {}),
   };
 
@@ -45,17 +55,27 @@ async function http<T>(path: string, init?: RequestInit): Promise<T> {
     }
   }
 
-  const res = await fetch(`${config.apiBaseUrl}${path}`, {
-    ...init,
-    method,
-    headers,
-    credentials: "include",
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${config.apiBaseUrl}${path}`, {
+      ...init,
+      method,
+      headers,
+      credentials: "include",
+    });
+  } catch (err) {
+    const message =
+      err instanceof Error && err.message
+        ? `Network error: ${err.message}`
+        : "Unable to connect to the backend server.";
+    throw new ServiceError(message, undefined, "NETWORK_ERROR");
+  }
 
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
     const message = data?.error?.message || data?.detail || `Request failed (${res.status})`;
-    throw new ServiceError(message);
+    const code = typeof data?.error?.code === "string" ? data.error.code : undefined;
+    throw new ServiceError(message, res.status, code);
   }
 
   if (res.status === 204) {
@@ -222,9 +242,110 @@ const mock = {
   },
 };
 
-// HTTP implementation for the FastAPI backend. Unimplemented areas fall back to mock.
+export function toFrontendRiskThreshold(backendValue: number | null | undefined): number {
+  if (typeof backendValue !== "number" || !Number.isFinite(backendValue)) {
+    return 0.7;
+  }
+  const clamped = Math.min(100, Math.max(0, backendValue));
+  return Math.round((clamped / 100) * 10000) / 10000;
+}
+
+export function toBackendRiskThreshold(frontendValue: number | null | undefined): number {
+  if (typeof frontendValue !== "number" || !Number.isFinite(frontendValue)) {
+    return 70;
+  }
+  const clamped = Math.min(1, Math.max(0, frontendValue));
+  return Math.round(clamped * 10000) / 100;
+}
+
+function mapKeyValueList(raw: unknown): ApiEndpoint["queryParams"] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is { key?: unknown; value?: unknown } => typeof item === "object" && item !== null)
+    .map((item) => ({
+      key: typeof item.key === "string" ? item.key : String(item.key ?? ""),
+      value: typeof item.value === "string" ? item.value : String(item.value ?? ""),
+    }));
+}
+
+export function mapApiResponse(a: any): ApiEndpoint {
+  const rawThreshold = a.riskThreshold ?? a.risk_threshold;
+  return {
+    id: String(a.id),
+    name: String(a.name ?? ""),
+    url: String(a.url ?? ""),
+    method: a.method || "GET",
+    queryParams: mapKeyValueList(a.queryParams ?? a.query_params),
+    headers: mapKeyValueList(a.headers),
+    authType: a.authType || a.auth_type || "none",
+    hasSecret: Boolean(a.hasSecret ?? a.has_secret ?? false),
+    body: a.body ?? undefined,
+    expectedStatus: a.expectedStatus ?? a.expected_status ?? 200,
+    validationRule: a.validationRule ?? a.validation_rule ?? undefined,
+    timeoutMs: a.timeoutMs ?? a.timeout_ms ?? 10000,
+    intervalSec: a.intervalSec ?? a.interval_sec ?? 60,
+    maxLatencyMs: a.maxLatencyMs ?? a.max_latency_ms ?? 1000,
+    errorRateThreshold: a.errorRateThreshold ?? a.error_rate_threshold ?? 5,
+    expectedAvailability: a.expectedAvailability ?? a.expected_availability ?? 99,
+    riskThreshold: toFrontendRiskThreshold(rawThreshold),
+    monitoring: Boolean(a.monitoring ?? false),
+    health: a.health || "unknown",
+    lastStatusCode: a.lastStatusCode ?? a.last_status_code ?? null,
+    lastLatencyMs: a.lastLatencyMs ?? a.last_latency_ms ?? null,
+    lastCheckedAt: a.lastCheckedAt ?? a.last_checked_at ?? null,
+    risk: a.risk || "unknown",
+    riskScore: a.riskScore ?? a.risk_score ?? null,
+    createdAt: a.createdAt || a.created_at || new Date().toISOString(),
+  };
+}
+
+export function mapApiRequest(input: ApiEndpointInput): Record<string, unknown> {
+  return {
+    name: input.name,
+    url: input.url,
+    method: input.method,
+    queryParams: input.queryParams,
+    headers: input.headers,
+    authType: input.authType,
+    ...(input.authType !== "none" && input.secret?.trim() ? { secret: input.secret.trim() } : {}),
+    ...(input.body !== undefined ? { body: input.body } : {}),
+    expectedStatus: input.expectedStatus,
+    ...(input.validationRule !== undefined ? { validationRule: input.validationRule } : {}),
+    timeoutMs: input.timeoutMs,
+    intervalSec: input.intervalSec,
+    maxLatencyMs: input.maxLatencyMs,
+    errorRateThreshold: input.errorRateThreshold,
+    expectedAvailability: input.expectedAvailability,
+    riskThreshold: toBackendRiskThreshold(input.riskThreshold),
+    monitoring: input.monitoring,
+  };
+}
+
+export function buildAdhocTestPayload(req: TestRequest): Record<string, unknown> {
+  return {
+    url: req.url,
+    method: req.method,
+    queryParams: req.queryParams,
+    headers: req.headers,
+    authType: req.authType,
+    ...(req.authType !== "none" && req.secret?.trim() ? { secret: req.secret.trim() } : {}),
+    ...(req.body !== undefined ? { body: req.body } : {}),
+    expectedStatus: req.expectedStatus,
+    ...(req.validationRule !== undefined ? { validationRule: req.validationRule } : {}),
+    timeoutMs: req.timeoutMs,
+  };
+}
+
+function notIntegrated(feature: string): never {
+  throw new ServiceError(
+    `${feature} is not yet integrated with the backend API.`,
+    501,
+    "NOT_INTEGRATED",
+  );
+}
+
+// HTTP implementation for the FastAPI backend. Never falls back to mock data.
 const remote: typeof mock = {
-  ...mock,
   auth: {
     login: (email, password) =>
       http<User>("/api/v1/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }),
@@ -234,208 +355,176 @@ const remote: typeof mock = {
     resetPassword: async () => {},
   },
   apis: {
-    ...mock.apis,
     list: async () => {
-      try {
-        const res = await http<any>("/api/v1/apis");
-        const items: any[] = Array.isArray(res) ? res : (res?.items ?? res?.apis ?? []);
-        if (items.length === 0) return db.apis;
-        return items.map((a: any) => ({
-          id: a.id,
-          name: a.name,
-          url: a.url,
-          method: a.method || "GET",
-          authType: a.authType || a.auth_type || "none",
-          hasSecret: a.hasSecret ?? a.has_secret ?? false,
-          health: a.health || "unknown",
-          lastStatusCode: a.lastStatusCode ?? a.last_status_code ?? null,
-          lastLatencyMs: a.lastLatencyMs ?? a.last_latency_ms ?? null,
-          lastCheckedAt: a.lastCheckedAt ?? a.last_checked_at ?? null,
-          risk: a.risk || "unknown",
-          riskScore: a.riskScore ?? a.risk_score ?? null,
-          createdAt: a.createdAt || a.created_at || new Date().toISOString(),
-        })) as ApiEndpoint[];
-      } catch {
-        return db.apis;
-      }
+      const res = await http<any>("/api/v1/apis");
+      const items: any[] = Array.isArray(res) ? res : (res?.items ?? res?.apis ?? []);
+      return items.map(mapApiResponse);
     },
     get: async (id) => {
-      try {
-        const a = await http<any>(`/api/v1/apis/${id}`);
-        return {
-          id: a.id,
-          name: a.name,
-          url: a.url,
-          method: a.method || "GET",
-          authType: a.authType || a.auth_type || "none",
-          hasSecret: a.hasSecret ?? a.has_secret ?? false,
-          health: a.health || "unknown",
-          lastStatusCode: a.lastStatusCode ?? a.last_status_code ?? null,
-          lastLatencyMs: a.lastLatencyMs ?? a.last_latency_ms ?? null,
-          lastCheckedAt: a.lastCheckedAt ?? a.last_checked_at ?? null,
-          risk: a.risk || "unknown",
-          riskScore: a.riskScore ?? a.risk_score ?? null,
-          createdAt: a.createdAt || a.created_at || new Date().toISOString(),
-        } as ApiEndpoint;
-      } catch {
-        return mock.apis.get(id);
-      }
+      const a = await http<any>(`/api/v1/apis/${encodeURIComponent(id)}`);
+      return mapApiResponse(a);
     },
-    create: (input) => http<ApiEndpoint>("/api/v1/apis", { method: "POST", body: JSON.stringify(input) }),
-    update: (id, input) => http<ApiEndpoint>(`/api/v1/apis/${id}`, { method: "PATCH", body: JSON.stringify(input) }),
-    remove: async (id) => { await http(`/api/v1/apis/${id}`, { method: "DELETE" }); },
-    history: (id) => http<TestResult[]>(`/api/v1/apis/${id}/history`),
+    create: async (input) => {
+      const created = await http<any>("/api/v1/apis", {
+        method: "POST",
+        body: JSON.stringify(mapApiRequest(input)),
+      });
+      return mapApiResponse(created);
+    },
+    update: async (id, input) => {
+      const updated = await http<any>(`/api/v1/apis/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body: JSON.stringify(mapApiRequest(input)),
+      });
+      return mapApiResponse(updated);
+    },
+    remove: async (id) => { await http(`/api/v1/apis/${encodeURIComponent(id)}`, { method: "DELETE" }); },
+    history: (id) => http<TestResult[]>(`/api/v1/apis/${encodeURIComponent(id)}/history`),
   },
   testing: {
     run: (req, apiId) =>
-      http<TestResult>(apiId ? `/api/v1/apis/${apiId}/test` : "/api/v1/apis/adhoc/test", {
-        method: "POST",
-        body: JSON.stringify(req),
-      }),
+      apiId
+        ? http<TestResult>(`/api/v1/apis/${encodeURIComponent(apiId)}/test`, {
+            method: "POST",
+          })
+        : http<TestResult>("/api/v1/apis/adhoc/test", {
+            method: "POST",
+            body: JSON.stringify(buildAdhocTestPayload(req)),
+          }),
   },
   predictions: {
-    ...mock.predictions,
     list: async () => {
-      try {
-        const res = await http<any>("/api/v1/predictions");
-        const items = Array.isArray(res) ? res : (res?.items ?? []);
-        if (items.length === 0) {
-          return db.predictions;
-        }
-        return items.map((p: any) => ({
-          id: p.id,
-          apiId: p.api_id || p.apiId || "",
-          apiName: p.apiName || p.api_name || "API Endpoint",
-          currentHealth: p.currentHealth || "healthy",
-          probability: typeof p.probability === "number" ? p.probability : (p.risk_score != null ? p.risk_score / 100 : 0),
-          risk: p.risk || p.risk_level || "low",
-          horizonMin: p.horizonMin || 15,
-          predictedAt: p.predictedAt || p.created_at || new Date().toISOString(),
-          modelVersion: p.modelVersion || p.model_version || "xgb-failure v4",
-          features: Array.isArray(p.features) ? p.features : [],
-          simulated: p.provenance === "demo" || p.simulated || false,
-        }));
-      } catch {
-        return db.predictions;
-      }
+      const res = await http<any>("/api/v1/predictions");
+      const items = Array.isArray(res) ? res : (res?.items ?? []);
+      return items.map((p: any) => ({
+        id: p.id,
+        apiId: p.api_id || p.apiId || "",
+        apiName: p.apiName || p.api_name || "API Endpoint",
+        currentHealth: p.currentHealth || "healthy",
+        probability: typeof p.probability === "number" ? p.probability : (p.risk_score != null ? p.risk_score / 100 : 0),
+        risk: p.risk || p.risk_level || "low",
+        horizonMin: p.horizonMin || 15,
+        predictedAt: p.predictedAt || p.created_at || new Date().toISOString(),
+        modelVersion: p.modelVersion || p.model_version || "xgb-failure v4",
+        features: Array.isArray(p.features) ? p.features : [],
+        simulated: p.provenance === "demo" || p.simulated || false,
+      }));
     },
     get: async (id: string) => {
-      try {
-        const p = await http<any>(`/api/v1/predictions/${id}`);
-        const explanation = p.explanation;
-        const topFeatures = explanation?.top_contributing_features || [];
-        const features = topFeatures.length > 0
-          ? topFeatures.map((f: any) => ({
-              feature: f.feature,
-              value: `${f.observed_value}`,
-              contribution: f.direction === "increases_risk" ? f.attribution_score : -f.attribution_score,
-            }))
-          : (Array.isArray(p.features) ? p.features : db.featurePool((p.risk_score ?? 50) / 100));
-        return {
-          id: p.id,
-          apiId: p.api_id || p.apiId || "",
-          apiName: p.apiName || p.api_name || "API Endpoint",
-          currentHealth: p.currentHealth || "healthy",
-          probability: typeof p.probability === "number" ? p.probability : (p.risk_score != null ? p.risk_score / 100 : 0),
-          risk: p.risk || p.risk_level || "low",
-          horizonMin: p.horizonMin || 15,
-          predictedAt: p.predictedAt || p.created_at || new Date().toISOString(),
-          modelVersion: p.modelVersion || p.model_version || "xgb-failure v4",
-          features,
-          simulated: p.provenance === "demo" || p.simulated || false,
-        };
-      } catch {
-        return mock.predictions.get(id);
-      }
+      const p = await http<any>(`/api/v1/predictions/${id}`);
+      const explanation = p.explanation;
+      const topFeatures = explanation?.top_contributing_features || [];
+      const features = topFeatures.length > 0
+        ? topFeatures.map((f: any) => ({
+            feature: f.feature,
+            value: `${f.observed_value}`,
+            contribution: f.direction === "increases_risk" ? f.attribution_score : -f.attribution_score,
+          }))
+        : (Array.isArray(p.features) ? p.features : []);
+      return {
+        id: p.id,
+        apiId: p.api_id || p.apiId || "",
+        apiName: p.apiName || p.api_name || "API Endpoint",
+        currentHealth: p.currentHealth || "healthy",
+        probability: typeof p.probability === "number" ? p.probability : (p.risk_score != null ? p.risk_score / 100 : 0),
+        risk: p.risk || p.risk_level || "low",
+        horizonMin: p.horizonMin || 15,
+        predictedAt: p.predictedAt || p.created_at || new Date().toISOString(),
+        modelVersion: p.modelVersion || p.model_version || "xgb-failure v4",
+        features,
+        simulated: p.provenance === "demo" || p.simulated || false,
+      };
     },
     predict: async (apiId: string, explainMethod = "shap"): Promise<Prediction> => {
-      try {
-        const p = await http<any>(`/api/v1/predictions/${apiId}/predict?explain_method=${explainMethod}`, {
-          method: "POST",
-        });
-        const explanation = p.explanation;
-        const topFeatures = explanation?.top_contributing_features || [];
-        const features = topFeatures.length > 0
-          ? topFeatures.map((f: any) => ({
-              feature: f.feature,
-              value: `${f.observed_value}`,
-              contribution: f.direction === "increases_risk" ? f.attribution_score : -f.attribution_score,
-            }))
-          : db.featurePool((p.risk_score ?? 50) / 100);
-        return {
-          id: p.id,
-          apiId: p.api_id || p.apiId || apiId,
-          apiName: p.apiName || p.api_name || (db.apis.find(a => a.id === apiId)?.name ?? "API Endpoint"),
-          currentHealth: p.currentHealth || "healthy",
-          probability: typeof p.probability === "number" ? p.probability : (p.risk_score != null ? p.risk_score / 100 : 0.5),
-          risk: p.risk || p.risk_level || "medium",
-          horizonMin: p.horizonMin || 15,
-          predictedAt: p.predictedAt || p.created_at || new Date().toISOString(),
-          modelVersion: p.modelVersion || p.model_version || "RandomForest-v1 (MLOps)",
-          features,
-          simulated: p.provenance === "demo" || p.simulated || false,
-        };
-      } catch {
-        return mock.predictions.predict(apiId, explainMethod);
-      }
+      const p = await http<any>(`/api/v1/predictions/${apiId}/predict?explain_method=${explainMethod}`, {
+        method: "POST",
+      });
+      const explanation = p.explanation;
+      const topFeatures = explanation?.top_contributing_features || [];
+      const features = topFeatures.length > 0
+        ? topFeatures.map((f: any) => ({
+            feature: f.feature,
+            value: `${f.observed_value}`,
+            contribution: f.direction === "increases_risk" ? f.attribution_score : -f.attribution_score,
+          }))
+        : [];
+      return {
+        id: p.id,
+        apiId: p.api_id || p.apiId || apiId,
+        apiName: p.apiName || p.api_name || "API Endpoint",
+        currentHealth: p.currentHealth || "healthy",
+        probability: typeof p.probability === "number" ? p.probability : (p.risk_score != null ? p.risk_score / 100 : 0.5),
+        risk: p.risk || p.risk_level || "medium",
+        horizonMin: p.horizonMin || 15,
+        predictedAt: p.predictedAt || p.created_at || new Date().toISOString(),
+        modelVersion: p.modelVersion || p.model_version || "RandomForest-v1 (MLOps)",
+        features,
+        simulated: p.provenance === "demo" || p.simulated || false,
+      };
     },
+  },
+  rca: {
+    list: async () => notIntegrated("Root-cause analysis"),
+    get: async () => notIntegrated("Root-cause analysis"),
+  },
+  monitoring: {
+    metrics: async () => notIntegrated("Fleet monitoring metrics"),
   },
   alerts: {
     list: async () => {
-      try {
-        const res = await http<any>("/api/v1/alerts");
-        const items = Array.isArray(res) ? res : (res?.items ?? []);
-        return items.map((a: any) => ({
-          id: a.id,
-          title: a.title,
-          severity: a.severity || "warning",
-          apiId: a.api_id || a.apiId || "",
-          apiName: a.apiName || (a.title && a.title.includes(":") ? a.title.split(":").pop()?.trim() : "API Endpoint"),
-          type: a.type || a.source || "monitoring",
-          description: a.description || "",
-          trigger: a.trigger || a.fingerprint || "Threshold exceeded",
-          createdAt: a.created_at || a.createdAt || new Date().toISOString(),
-          status: a.status || "open",
-          predictionId: a.prediction_id || a.predictionId,
-        }));
-      } catch {
-        return [];
-      }
+      const res = await http<any>("/api/v1/alerts");
+      const items = Array.isArray(res) ? res : (res?.items ?? []);
+      return items.map((a: any) => ({
+        id: a.id,
+        title: a.title,
+        severity: a.severity || "warning",
+        apiId: a.api_id || a.apiId || "",
+        apiName: a.apiName || (a.title && a.title.includes(":") ? a.title.split(":").pop()?.trim() : "API Endpoint"),
+        type: a.type || a.source || "monitoring",
+        description: a.description || "",
+        trigger: a.trigger || a.fingerprint || "Threshold exceeded",
+        createdAt: a.created_at || a.createdAt || new Date().toISOString(),
+        status: a.status || "open",
+        predictionId: a.prediction_id || a.predictionId,
+      }));
     },
     setStatus: (id, status) =>
       http<Alert>(`/api/v1/alerts/${id}/status`, { method: "PATCH", body: JSON.stringify({ status }) }),
   },
+  activity: {
+    list: async () => notIntegrated("Recent activity"),
+  },
+  experiments: {
+    list: async () => notIntegrated("ML experiments"),
+  },
+  models: {
+    list: async () => notIntegrated("Model registry"),
+  },
+  reports: {
+    history: async () => notIntegrated("Reports history"),
+  },
   settings: {
     get: async () => {
-      try {
-        const backend = await http<any>("/api/v1/settings");
-        return {
-          ...settingsState,
-          ml: {
-            ...settingsState.ml,
-            riskThreshold: (backend?.riskAlertThreshold ?? backend?.risk_alert_threshold ?? 70) / 100,
-          },
-        };
-      } catch {
-        return structuredClone(settingsState);
-      }
+      const backend = await http<any>("/api/v1/settings");
+      return {
+        ...settingsState,
+        ml: {
+          ...settingsState.ml,
+          riskThreshold: (backend?.riskAlertThreshold ?? backend?.risk_alert_threshold ?? 70) / 100,
+        },
+      };
     },
     save: async (s: Settings) => {
-      try {
-        await http("/api/v1/settings", {
-          method: "PUT",
-          body: JSON.stringify({
-            risk_alert_threshold: (s.ml?.riskThreshold ?? 0.7) * 100,
-          }),
-        });
-      } catch {
-        // fallback gracefully if backend settings update fails
-      }
+      await http("/api/v1/settings", {
+        method: "PUT",
+        body: JSON.stringify({
+          risk_alert_threshold: (s.ml?.riskThreshold ?? 0.7) * 100,
+        }),
+      });
       settingsState = structuredClone(s);
       return s;
     },
   },
-
 };
 
 

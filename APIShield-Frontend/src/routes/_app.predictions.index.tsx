@@ -88,8 +88,12 @@ function PredictionsPage() {
       <Panel bodyClassName="p-0">
         {filtered.length === 0 ? (
           <EmptyState
-            title="No predictions match these filters"
-            description="Try a different API or risk level, or click Run Prediction to generate a new evaluation."
+            title={list.length === 0 ? "No predictions yet" : "No predictions match these filters"}
+            description={
+              list.length === 0
+                ? "Run a prediction on one of your monitored APIs to see failure risk estimates."
+                : "Try a different API or risk level, or click Run Prediction to generate a new evaluation."
+            }
             action={<RunPredictionDialog apis={apis} />}
           />
         ) : (

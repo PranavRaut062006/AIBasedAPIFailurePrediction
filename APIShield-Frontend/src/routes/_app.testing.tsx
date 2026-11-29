@@ -81,6 +81,7 @@ function TestingPage() {
       queryParams: queryParams.filter((r) => r.key.trim()),
       headers: headers.filter((r) => r.key.trim()),
       authType,
+      secret: authType !== "none" ? secret.trim() || undefined : undefined,
       body: hasBody ? body.trim() || undefined : undefined,
       expectedStatus,
       validationRule: validationRule.trim() || undefined,

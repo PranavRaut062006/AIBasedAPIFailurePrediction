@@ -7,7 +7,7 @@ import type { TimeRange } from "@/lib/types";
 import { ms, pct } from "@/lib/format";
 import { Input } from "@/components/ui/input";
 import { MetricChart, RangePicker } from "@/components/charts";
-import { RelTime, DemoTag, EmptyState, HealthBadge, MetricCard, Panel, PageHeader, RiskBadge  } from "@/components/shared";
+import { RelTime, DemoTag, EmptyState, ErrorState, HealthBadge, LoadingRows, MetricCard, Panel, PageHeader, RiskBadge  } from "@/components/shared";
 import { PageError, PagePending } from "@/components/layout";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
@@ -16,7 +16,6 @@ export const Route = createFileRoute("/_app/")({
     Promise.all([
       context.queryClient.ensureQueryData(apisQo()),
       context.queryClient.ensureQueryData(alertsQo()),
-      context.queryClient.ensureQueryData(activityQo()),
     ]),
   pendingComponent: PagePending,
   errorComponent: PageError,
@@ -43,10 +42,22 @@ const kindIcon = {
 function Dashboard() {
   const { data: apis } = useSuspenseQuery({ ...apisQo() });
   const { data: alerts } = useSuspenseQuery({ ...alertsQo() });
-  const { data: activity } = useSuspenseQuery({ ...activityQo() });
+  const {
+    data: activity,
+    isPending: activityPending,
+    isError: activityError,
+    error: activityErr,
+    refetch: refetchActivity,
+  } = useQuery({ ...activityQo(), retry: false });
 
   const [range, setRange] = useState<TimeRange>("24h");
-  const { data: metrics } = useQuery({ ...metricsQo("all", range), placeholderData: keepPreviousData });
+  const {
+    data: metrics,
+    isPending: metricsPending,
+    isError: metricsError,
+    error: metricsErr,
+    refetch: refetchMetrics,
+  } = useQuery({ ...metricsQo("all", range), placeholderData: keepPreviousData, retry: false });
 
   const monitored = apis.filter((a) => a.monitoring);
   const healthy = monitored.filter((a) => a.health === "healthy").length;
@@ -85,26 +96,38 @@ function Dashboard() {
           description={`Average and p95 latency across all monitored APIs — last ${range}.`}
           actions={<RangePicker value={range} onChange={setRange} />}
         >
-          <MetricChart
-            data={metrics ?? []}
-            range={range}
-            area
-            series={[
-              { key: "avgLatency", label: "Avg latency", color: "var(--chart-1)", unit: " ms" },
-              { key: "p95Latency", label: "p95 latency", color: "var(--chart-2)", unit: " ms" },
-            ]}
-          />
+          {metricsPending ? (
+            <LoadingRows rows={4} />
+          ) : metricsError ? (
+            <ErrorState message={(metricsErr as Error)?.message} onRetry={() => refetchMetrics()} />
+          ) : (
+            <MetricChart
+              data={metrics ?? []}
+              range={range}
+              area
+              series={[
+                { key: "avgLatency", label: "Avg latency", color: "var(--chart-1)", unit: " ms" },
+                { key: "p95Latency", label: "p95 latency", color: "var(--chart-2)", unit: " ms" },
+              ]}
+            />
+          )}
         </Panel>
         <Panel title="Fleet error rate" description={`4xx / 5xx error rate (% of requests) across the fleet — last ${range}.`} actions={<span className="text-xs text-muted-foreground">Avg latency {ms(avgLatency)}</span>}>
-          <MetricChart
-            data={metrics ?? []}
-            range={range}
-            area
-            series={[
-              { key: "errorRate5xx", label: "5xx %", color: "var(--chart-4)", unit: "%" },
-              { key: "errorRate4xx", label: "4xx %", color: "var(--chart-3)", unit: "%" },
-            ]}
-          />
+          {metricsPending ? (
+            <LoadingRows rows={4} />
+          ) : metricsError ? (
+            <ErrorState message={(metricsErr as Error)?.message} onRetry={() => refetchMetrics()} />
+          ) : (
+            <MetricChart
+              data={metrics ?? []}
+              range={range}
+              area
+              series={[
+                { key: "errorRate5xx", label: "5xx %", color: "var(--chart-4)", unit: "%" },
+                { key: "errorRate4xx", label: "4xx %", color: "var(--chart-3)", unit: "%" },
+              ]}
+            />
+          )}
         </Panel>
       </div>
 
@@ -134,7 +157,16 @@ function Dashboard() {
             </TableHeader>
             <TableBody>
               {filteredApis.length === 0 ? (
-                <TableRow><TableCell colSpan={6}><EmptyState title="No APIs match your search" /></TableCell></TableRow>
+                <TableRow>
+                  <TableCell colSpan={6}>
+                    <EmptyState
+                      title={apis.length === 0 ? "No APIs registered yet" : "No APIs match your search"}
+                      {...(apis.length === 0
+                        ? { description: "Add your first endpoint to start monitoring and predicting failures." }
+                        : {})}
+                    />
+                  </TableCell>
+                </TableRow>
               ) : (
                 filteredApis.map((a) => (
                   <TableRow key={a.id} className="cursor-pointer">
@@ -175,7 +207,11 @@ function Dashboard() {
             )}
           </Panel>
           <Panel title="Recent activity">
-            {activity.length === 0 ? (
+            {activityPending ? (
+              <LoadingRows rows={3} />
+            ) : activityError ? (
+              <ErrorState message={(activityErr as Error)?.message} onRetry={() => refetchActivity()} />
+            ) : !activity || activity.length === 0 ? (
               <EmptyState title="No activity yet" />
             ) : (
               <ul className="space-y-3">

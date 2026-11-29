@@ -102,7 +102,10 @@ function AlertsPage() {
 
       <Panel bodyClassName="p-0">
         {filtered.length === 0 ? (
-          <EmptyState title="No alerts match these filters" description="Everything may be healthy, or try broadening the filters." />
+          <EmptyState
+            title={list.length === 0 ? "No alerts yet" : "No alerts match these filters"}
+            description={list.length === 0 ? "All monitored endpoints are currently clear of alerts." : "Everything may be healthy, or try broadening the filters."}
+          />
         ) : (
           <Table>
             <TableHeader>
