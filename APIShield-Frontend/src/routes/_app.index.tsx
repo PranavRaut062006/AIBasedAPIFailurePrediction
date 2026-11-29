@@ -105,9 +105,11 @@ function Dashboard() {
             <LoadingRows rows={4} />
           ) : metricsError ? (
             <ErrorState message={(metricsErr as Error)?.message} onRetry={() => refetchMetrics()} />
+          ) : !metrics || metrics.length === 0 ? (
+            <EmptyState title="No telemetry recorded yet" description={`No checks recorded in the last ${range}.`} />
           ) : (
             <MetricChart
-              data={metrics ?? []}
+              data={metrics}
               range={range}
               area
               series={[
@@ -122,9 +124,11 @@ function Dashboard() {
             <LoadingRows rows={4} />
           ) : metricsError ? (
             <ErrorState message={(metricsErr as Error)?.message} onRetry={() => refetchMetrics()} />
+          ) : !metrics || metrics.length === 0 ? (
+            <EmptyState title="No telemetry recorded yet" description={`No checks recorded in the last ${range}.`} />
           ) : (
             <MetricChart
-              data={metrics ?? []}
+              data={metrics}
               range={range}
               area
               series={[

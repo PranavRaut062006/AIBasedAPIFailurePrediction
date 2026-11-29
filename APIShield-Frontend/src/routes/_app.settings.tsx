@@ -118,6 +118,7 @@ export function SettingsPage() {
     onSuccess: (updated) => {
       queryClient.setQueryData(qk.settings, updated);
       setDraft(updated);
+      void queryClient.invalidateQueries({ queryKey: qk.settings });
       toast.success("Settings saved");
     },
     onError: (err: unknown) => {
