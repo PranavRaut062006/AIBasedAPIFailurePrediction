@@ -1,4 +1,4 @@
-import json
+﻿import json
 import os
 import random
 from datetime import UTC, datetime, timedelta, timezone
@@ -380,6 +380,36 @@ def generate_experimental_dataset(
         purge_gap=purge_gap,
     )
     dataset["metadata"]["dataset_type"] = "experimental_synthetic"
+    dataset["metadata"]["seed"] = seed
+    saved_path = builder.save_dataset_artifact(dataset, output_path)
+    dataset["artifact_path"] = saved_path
+    return dataset
+
+
+def generate_production_baseline_dataset(
+    total_records: int = 800,
+    seed: int = 100,
+    output_path: str = "data/telemetry_dataset.json",
+    window_size: int = 5,
+    train_ratio: float = 0.80,
+    purge_gap: Optional[int] = 5,
+) -> dict[str, Any]:
+    """
+    Generates a deterministic production baseline dataset when cold-starting
+    without live database monitoring observations.
+
+    Uses seed=100 (isolated from experimental dataset seed=42) and standard 80/20 train/val split.
+    """
+    records = generate_synthetic_telemetry_stream(total_records=total_records, seed=seed)
+    builder = TelemetryDatasetBuilder(window_size=window_size)
+    dataset = builder.build_dataset_from_records(
+        records=records,
+        train_ratio=train_ratio,
+        val_ratio=round(1.0 - train_ratio, 4),
+        test_ratio=None,
+        purge_gap=purge_gap,
+    )
+    dataset["metadata"]["dataset_type"] = "production_telemetry_baseline"
     dataset["metadata"]["seed"] = seed
     saved_path = builder.save_dataset_artifact(dataset, output_path)
     dataset["artifact_path"] = saved_path

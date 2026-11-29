@@ -7,6 +7,9 @@ from app.core.logging import logger
 connect_args = {}
 if settings.DATABASE_URL.startswith("sqlite"):
     connect_args["check_same_thread"] = False
+elif "postgres" in settings.DATABASE_URL:
+    # Set a 3-second connect timeout for postgres so offline DB fails fast
+    connect_args["connect_timeout"] = 3
 
 engine = create_engine(
     settings.DATABASE_URL,

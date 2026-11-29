@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 import json
 import logging
 from pathlib import Path
@@ -7,10 +8,13 @@ from fastapi import APIRouter, Depends, Query, status
 
 from app.api.deps import CsrfProtect, CurrentUser, DbSession
 from app.core.errors import AppException
+from app.ml.drift import DriftDetector
 from app.ml.fairness import generate_synthetic_fairness_report
 from app.ml.features import FEATURE_NAMES
 from app.ml.mlflow_tracker import MLflowTracker
+from app.ml.model_registry import ModelRegistryService
 from app.ml.pipeline import train_and_log_pipeline
+from app.services.retraining_service import RetrainingService
 from app.schemas.ml import (
     ExperimentListResponse,
     ExperimentRunSchema,
@@ -28,6 +32,9 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/ml", tags=["MLOps & Model Management"])
 tracker = MLflowTracker()
 prediction_service = PredictionService()
+registry_service = ModelRegistryService()
+retraining_service = RetrainingService()
+drift_detector = DriftDetector(min_sample_size=15)
 
 
 @router.get(
@@ -239,3 +246,108 @@ def get_fairness_report(
 ) -> FairnessReportResponse:
     report = generate_synthetic_fairness_report()
     return FairnessReportResponse.model_validate(report)
+
+
+@router.get(
+    "/registry",
+    status_code=status.HTTP_200_OK,
+    summary="Get model lifecycle registry status including active production version and rollback capability",
+)
+def get_registry_status(
+    current_user: CurrentUser,
+) -> dict[str, Any]:
+    return registry_service.get_lifecycle_status()
+
+
+@router.post(
+    "/models/rollback",
+    status_code=status.HTTP_200_OK,
+    summary="Rollback active production serving model to previous backup version",
+)
+def rollback_production_model(
+    current_user: CurrentUser,
+    csrf: CsrfProtect,
+) -> dict[str, Any]:
+    res = registry_service.rollback_production()
+    if not res.get("success"):
+        raise AppException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            code="ROLLBACK_FAILED",
+            message=res.get("reason", "Rollback failed."),
+        )
+    # Refresh cached model in prediction service
+    prediction_service._load_cached_model()
+    return res
+
+
+@router.post(
+    "/retrain",
+    status_code=status.HTTP_200_OK,
+    summary="Trigger controlled automated retraining with drift evaluation and candidate promotion",
+)
+def trigger_automated_retraining(
+    current_user: CurrentUser,
+    csrf: CsrfProtect,
+    reason: str = Query("manual_trigger", description="Reason for triggering retraining"),
+) -> dict[str, Any]:
+    if retraining_service.is_running():
+        return {
+            "success": False,
+            "status": "already_running",
+            "message": "A model retraining pipeline is currently running.",
+        }
+    res = retraining_service.trigger_retraining(trigger_reason=reason)
+    return res
+
+
+@router.get(
+    "/drift/status",
+    status_code=status.HTTP_200_OK,
+    summary="Evaluate feature and prediction distribution drift against baseline telemetry",
+)
+def evaluate_drift_status(
+    current_user: CurrentUser,
+    db: DbSession,
+) -> dict[str, Any]:
+    from app.models.ml import PredictionRecord
+    # Fetch recent predictions for user
+    preds = (
+        db.query(PredictionRecord)
+        .filter(PredictionRecord.user_id == current_user.id)
+        .order_by(PredictionRecord.created_at.desc())
+        .limit(100)
+        .all()
+    )
+
+    if len(preds) < 30:
+        return {
+            "status": "insufficient_data",
+            "message": f"Insufficient prediction samples ({len(preds)} found, minimum 30 required).",
+            "sample_count": len(preds),
+            "drift_detected": False,
+        }
+
+    # Split recent vs baseline predictions
+    mid = len(preds) // 2
+    cur_preds = [p.prediction for p in preds[:mid]]
+    ref_preds = [p.prediction for p in preds[mid:]]
+
+    cur_feats = [p.features for p in preds[:mid] if p.features]
+    ref_feats = [p.features for p in preds[mid:] if p.features]
+
+    pred_drift = drift_detector.detect_prediction_drift(ref_preds, cur_preds)
+    feat_drift = (
+        drift_detector.detect_feature_drift(ref_feats, cur_feats)
+        if len(cur_feats) >= 15 and len(ref_feats) >= 15
+        else {"drift_detected": False, "status": "insufficient_features"}
+    )
+
+    overall_drift = pred_drift.get("drift_detected", False) or feat_drift.get("drift_detected", False)
+
+    return {
+        "status": "drift_detected" if overall_drift else "stable",
+        "drift_detected": overall_drift,
+        "prediction_drift": pred_drift,
+        "feature_drift": feat_drift,
+        "evaluated_at": datetime.now(UTC).isoformat(),
+    }

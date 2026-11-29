@@ -1,0 +1,95 @@
+schema: '2.0'
+stages:
+  prepare_experimental:
+    cmd: python -m app.ml.pipeline prepare-experimental --dataset-path 
+      data/experimental_telemetry_dataset.json
+    deps:
+    - path: app/ml/dataset.py
+      hash: md5
+      md5: 14046854fda4335538550e9805989c23
+      size: 16682
+    - path: app/ml/pipeline.py
+      hash: md5
+      md5: c93c5aa337fb47c1aebaee64576c4b38
+      size: 7576
+    outs:
+    - path: data/experimental_telemetry_dataset.json
+      hash: md5
+      md5: 822ee97a742fb7612d514020af98c33c
+      size: 231468
+  evaluate_candidate:
+    cmd: python -m app.ml.pipeline evaluate-candidate --dataset-path 
+      data/experimental_telemetry_dataset.json --output-dir 
+      artifacts/experimental
+    deps:
+    - path: app/ml/candidate_evaluator.py
+      hash: md5
+      md5: a7089ac925abf23d7b788860393d2458
+      size: 19561
+    - path: app/ml/pipeline.py
+      hash: md5
+      md5: c93c5aa337fb47c1aebaee64576c4b38
+      size: 7576
+    - path: data/experimental_telemetry_dataset.json
+      hash: md5
+      md5: 822ee97a742fb7612d514020af98c33c
+      size: 231468
+    outs:
+    - path: artifacts/experimental/candidate_evaluation_report.json
+      hash: md5
+      md5: d385412ad5121fe50784deb479c3d866
+      size: 14248
+    - path: artifacts/experimental/candidate_model.joblib
+      hash: md5
+      md5: ecce5b2ce6069c9d0c4f03ee5e6bc671
+      size: 365785
+  prepare_dataset:
+    cmd: python -m app.ml.pipeline prepare --dataset-path 
+      data/telemetry_dataset.json
+    deps:
+    - path: app/ml/dataset.py
+      hash: md5
+      md5: 14046854fda4335538550e9805989c23
+      size: 16682
+    - path: app/ml/features.py
+      hash: md5
+      md5: d7b9d75dd80e48fe232cba8d3e350860
+      size: 5065
+    - path: app/ml/pipeline.py
+      hash: md5
+      md5: c93c5aa337fb47c1aebaee64576c4b38
+      size: 7576
+    outs:
+    - path: data/telemetry_dataset.json
+      hash: md5
+      md5: 06108ff090d0b372171b9737d0d5b4d1
+      size: 232894
+  train_model:
+    cmd: python -m app.ml.pipeline train --dataset-path 
+      data/telemetry_dataset.json
+    deps:
+    - path: app/ml/mlflow_tracker.py
+      hash: md5
+      md5: e0575e11c511c08dea99d38493c6512e
+      size: 14013
+    - path: app/ml/model.py
+      hash: md5
+      md5: d70133d983a1c6d23f4fd7929c5820fb
+      size: 12100
+    - path: app/ml/pipeline.py
+      hash: md5
+      md5: c93c5aa337fb47c1aebaee64576c4b38
+      size: 7576
+    - path: data/telemetry_dataset.json
+      hash: md5
+      md5: 06108ff090d0b372171b9737d0d5b4d1
+      size: 232894
+    outs:
+    - path: artifacts/models/latest_model.joblib
+      hash: md5
+      md5: 4181aa9e8961cb246af4c1b5a7ae9f99
+      size: 103193
+    - path: artifacts/models/latest_model_meta.json
+      hash: md5
+      md5: d745ddcf9600135a7102b6f348911b23
+      size: 1441

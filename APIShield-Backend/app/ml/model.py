@@ -142,7 +142,11 @@ class ModelTrainer:
         self.baseline = RuleBasedBaseline()
         self.latest_candidate_model = None
 
-    def train_and_evaluate(self, dataset: dict[str, Any]) -> dict[str, Any]:
+    def train_and_evaluate(
+        self,
+        dataset: dict[str, Any],
+        allow_synthetic_promotion: bool = False,
+    ) -> dict[str, Any]:
         """
         Trains a candidate classifier, evaluates against the rule-based baseline,
         and applies the promotion validation policy.
@@ -190,38 +194,97 @@ class ModelTrainer:
         candidate_metrics = compute_classification_metrics(y_val, candidate_preds)
 
         # 3. Model Promotion Policy:
-        # A candidate model is promoted only if its F1 or accuracy is >= baseline metrics
-        is_promoted = (
+        # A candidate model is promoted ONLY if:
+        # a) Dataset provenance is authentic (real database telemetry, NOT synthetic-only baseline)
+        # b) Candidate F1 or accuracy is >= baseline metrics
+        dataset_meta = dataset.get("metadata", {})
+        dataset_type = dataset_meta.get("dataset_type", "unknown")
+        is_synthetic = (
+            dataset_type in ("experimental_synthetic", "production_telemetry_baseline", "synthetic")
+            or "synthetic" in dataset_type.lower()
+        )
+
+        meets_metric_gate = (
             candidate_metrics["f1"] >= baseline_metrics["f1"]
             or candidate_metrics["accuracy"] >= baseline_metrics["accuracy"]
         )
+
+        # Production promotion gate: Synthetic datasets are strictly prohibited from promoting to production serving
+        # unless explicitly permitted for initial cold-start bootstrap.
+        if is_synthetic and not allow_synthetic_promotion:
+            is_promoted = False
+            promotion_reason = "rejected_synthetic_data: Synthetic datasets cannot qualify a model for production serving."
+        elif not meets_metric_gate:
+            is_promoted = False
+            promotion_reason = "rejected_inferior: Candidate metrics failed to exceed baseline performance."
+        else:
+            is_promoted = True
+            if is_synthetic:
+                promotion_reason = "promoted_synthetic_cold_start: Synthetic baseline explicitly permitted for cold-start bootstrap serving."
+            else:
+                promotion_reason = "promoted: Candidate verified on real-world telemetry and passed metric quality gates."
 
         model_version = f"model_v{datetime.now(UTC).strftime('%Y%m%d_%H%M%S')}"
 
         result = {
             "success": True,
-            "status": "promoted" if is_promoted else "rejected_inferior",
+            "status": "promoted" if is_promoted else ("rejected_synthetic" if is_synthetic else "rejected_inferior"),
             "model_version": model_version,
             "model_type": model_type,
             "is_promoted": is_promoted,
+            "promotion_reason": promotion_reason,
             "candidate_metrics": candidate_metrics,
             "baseline_metrics": baseline_metrics,
             "dataset_samples": dataset.get("samples_count", 0),
+            "dataset_provenance": {
+                "dataset_type": dataset_type,
+                "is_synthetic": is_synthetic,
+                "seed": dataset_meta.get("seed"),
+                "purge_gap": dataset_meta.get("purge_gap"),
+            },
             "trained_at": datetime.now(UTC).isoformat(),
             "feature_names": FEATURE_NAMES,
         }
 
-        # Save metadata artifact
-        meta_path = self.artifact_dir / "latest_model_meta.json"
-        with open(meta_path, "w", encoding="utf-8") as f:
-            json.dump(result, f, indent=2)
+        # Step 4: Production Artifact Safety & Atomic Backup
+        # If candidate is promoted, preserve verified backup of existing production artifacts
+        active_model_path = self.artifact_dir / "latest_model.joblib"
+        active_meta_path = self.artifact_dir / "latest_model_meta.json"
+        backup_model_path = self.artifact_dir / "previous_model.joblib"
+        backup_meta_path = self.artifact_dir / "previous_model_meta.json"
 
-        # Save model weights/artifact if candidate model exists
-        if candidate_model is not None and is_promoted:
+        if is_promoted and candidate_model is not None:
+            import shutil
+            import joblib
+
+            # 4a. Backup existing production files before replacing
+            if active_model_path.exists():
+                try:
+                    shutil.copy2(active_model_path, backup_model_path)
+                except Exception:
+                    pass
+            if active_meta_path.exists():
+                try:
+                    shutil.copy2(active_meta_path, backup_meta_path)
+                except Exception:
+                    pass
+
+            # 4b. Write new model binary and metadata atomically
             try:
-                import joblib
-                joblib.dump(candidate_model, self.artifact_dir / "latest_model.joblib")
-            except Exception:
-                pass
+                temp_bin = self.artifact_dir / f"temp_{model_version}.joblib"
+                joblib.dump(candidate_model, temp_bin)
+                temp_bin.replace(active_model_path)
+
+                temp_meta = self.artifact_dir / f"temp_{model_version}_meta.json"
+                with open(temp_meta, "w", encoding="utf-8") as f:
+                    json.dump(result, f, indent=2)
+                temp_meta.replace(active_meta_path)
+            except Exception as write_err:
+                # If writing fails, restore from backup so active model is never corrupted
+                if backup_model_path.exists() and not active_model_path.exists():
+                    shutil.copy2(backup_model_path, active_model_path)
+                result["success"] = False
+                result["status"] = "promotion_write_failed"
+                result["error"] = str(write_err)
 
         return result
