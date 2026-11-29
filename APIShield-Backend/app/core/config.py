@@ -139,6 +139,12 @@ class Settings(BaseSettings):
                         f"In production, CREDENTIALS_ENCRYPTION_KEY must not contain placeholder pattern '{pattern}'."
                     )
 
+            if self.DEBUG:
+                raise ValueError("In production, DEBUG must be False.")
+
+            if not self.SESSION_COOKIE_SECURE:
+                raise ValueError("In production, SESSION_COOKIE_SECURE must be True.")
+
         return self
 
 

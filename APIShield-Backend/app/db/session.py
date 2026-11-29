@@ -24,10 +24,13 @@ SessionLocal = sessionmaker(
 
 
 def get_db() -> Generator[Session, None, None]:
-    """Dependency that yields a database session and safely closes it."""
+    """Dependency that yields a database session and safely closes it with rollback on exception."""
     db = SessionLocal()
     try:
         yield db
+    except Exception:
+        db.rollback()
+        raise
     finally:
         db.close()
 

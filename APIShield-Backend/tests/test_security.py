@@ -102,3 +102,84 @@ def test_rate_limiting_enforced(client: TestClient):
     finally:
         rate_limiter.history.clear()
         rate_limiter.limit = 100  # Restore limit
+
+
+def test_cross_user_isolation_across_endpoints(
+    authenticated_client: TestClient,
+    auth_headers: dict,
+    db_session: Session,
+    other_user: User,
+):
+    """Users cannot view, modify, or export another user's APIs, tests, diagnostics, or alerts."""
+    from app.models.api import ApiEndpoint
+    from app.models.ml import AlertRecord
+
+    other_api = ApiEndpoint(
+        user_id=other_user.id,
+        name="Private API of Other User",
+        url="https://api.example.com/other",
+        method="GET",
+        query_params=[],
+        headers=[],
+        auth_type="none",
+        expected_status=200,
+    )
+    db_session.add(other_api)
+    db_session.commit()
+
+    # 1. Update other user's API fails with 404
+    patch_resp = authenticated_client.patch(
+        f"/api/v1/apis/{other_api.id}",
+        json={"name": "Hacked API Name"},
+        headers=auth_headers,
+    )
+    assert patch_resp.status_code == 404
+
+    # 2. Delete other user's API fails with 404
+    del_resp = authenticated_client.delete(
+        f"/api/v1/apis/{other_api.id}",
+        headers=auth_headers,
+    )
+    assert del_resp.status_code == 404
+
+    # 3. Test execution against other user's API fails with 404
+    test_resp = authenticated_client.post(
+        f"/api/v1/apis/{other_api.id}/test",
+        json={},
+        headers=auth_headers,
+    )
+    assert test_resp.status_code == 404
+
+    # 4. Diagnostics on other user's API fails with 404
+    diag_resp = authenticated_client.get(f"/api/v1/diagnostics/{other_api.id}")
+    assert diag_resp.status_code == 404
+
+    # 5. Prediction on other user's API fails with 404
+    pred_resp = authenticated_client.post(
+        f"/api/v1/predictions/{other_api.id}/predict",
+        headers=auth_headers,
+    )
+    assert pred_resp.status_code == 404
+
+    # 6. Alert update on other user's alert fails with 404
+    other_alert = AlertRecord(
+        user_id=other_user.id,
+        api_id=other_api.id,
+        title="Other User Alert",
+        description="Private",
+        severity="high",
+        status="open",
+        source="test",
+        fingerprint="fp_other_123",
+        created_at=datetime.now(timezone.utc),
+    )
+    db_session.add(other_alert)
+    db_session.commit()
+
+    alert_patch = authenticated_client.patch(
+        f"/api/v1/alerts/{other_alert.id}/status",
+        json={"status": "resolved"},
+        headers=auth_headers,
+    )
+    assert alert_patch.status_code == 404
+

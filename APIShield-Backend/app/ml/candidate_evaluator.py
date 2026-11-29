@@ -220,10 +220,46 @@ class IsolatedCandidateEvaluator:
         dataset_path: str = "data/experimental_telemetry_dataset.json",
         output_dir: str = "artifacts/experimental",
     ):
-        self.dataset_path = Path(dataset_path)
+        self.dataset_path = self._resolve_dataset_path(dataset_path)
         self.output_dir = Path(output_dir)
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.baseline = RuleBasedBaseline()
+
+    def _resolve_dataset_path(self, spec: str | Path) -> Path:
+        p = Path(spec)
+        if p.is_absolute() and p.exists():
+            return p
+
+        candidates = [
+            p,
+            Path.cwd() / p,
+            Path(__file__).resolve().parent.parent.parent / p,
+            Path(__file__).resolve().parent.parent.parent.parent / p,
+        ]
+
+        for cand in candidates:
+            if cand.exists():
+                return cand
+
+        # If it matches the default experimental dataset name and is missing,
+        # generate it deterministically so the pipeline is fully self-healing and reproducible
+        default_names = ("data/experimental_telemetry_dataset.json", "experimental_telemetry_dataset.json")
+        if str(spec).replace("\\", "/").endswith("experimental_telemetry_dataset.json"):
+            target_path = Path.cwd() / p
+            try:
+                from app.ml.dataset import generate_experimental_dataset
+                target_path.parent.mkdir(parents=True, exist_ok=True)
+                generate_experimental_dataset(
+                    total_records=800,
+                    seed=42,
+                    output_path=str(target_path),
+                )
+                if target_path.exists():
+                    return target_path
+            except Exception:
+                pass
+
+        return p
 
     def run_evaluation(self) -> dict[str, Any]:
         """

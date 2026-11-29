@@ -38,15 +38,17 @@ router = APIRouter(prefix="/auth", tags=["Authentication"])
 )
 def register(
     data: UserRegisterRequest,
+    request: Request,
+    response: Response,
     db: DbSession,
 ):
     """
     Registers a new user account with hashed password storage.
-    Enforces email uniqueness, minimal password length, and displays safe errors.
+    Enforces email uniqueness, minimal password length, and immediately
+    provisions an authenticated session with secure session and CSRF cookies.
     """
     try:
         user = register_user(db, data)
-        return user
     except UserAlreadyExistsException as exc:
         raise AppException(
             status_code=status.HTTP_409_CONFLICT,
@@ -54,6 +56,43 @@ def register(
             message=str(exc),
             field_errors={"email": "An account with this email already exists."},
         )
+
+    user_agent = request.headers.get("User-Agent")
+    client_ip = request.client.host if request.client else None
+
+    # Provision fresh session upon registration
+    _, raw_token = create_session(
+        db,
+        user_id=user.id,
+        user_agent=user_agent,
+        ip_address=client_ip,
+    )
+
+    # Issue HTTP-only session cookie
+    response.set_cookie(
+        key=settings.SESSION_COOKIE_NAME,
+        value=raw_token,
+        max_age=settings.SESSION_MAX_AGE_SECONDS,
+        httponly=True,
+        secure=settings.SESSION_COOKIE_SECURE,
+        samesite=settings.SESSION_COOKIE_SAMESITE,
+        path="/",
+    )
+
+    # Issue CSRF cookie and header for subsequent state-changing calls
+    csrf_token = generate_csrf_token()
+    response.set_cookie(
+        key=settings.CSRF_COOKIE_NAME,
+        value=csrf_token,
+        max_age=settings.SESSION_MAX_AGE_SECONDS,
+        httponly=False,
+        secure=settings.SESSION_COOKIE_SECURE,
+        samesite=settings.SESSION_COOKIE_SAMESITE,
+        path="/",
+    )
+    response.headers["X-CSRF-Token"] = csrf_token
+
+    return user
 
 
 @router.post(

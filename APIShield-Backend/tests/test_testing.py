@@ -192,3 +192,75 @@ def test_cross_user_test_and_history_forbidden(
     # History attempt returns 404
     hist_resp = authenticated_client.get(f"/api/v1/apis/{other_api.id}/history")
     assert hist_resp.status_code == 404
+
+
+def test_saved_api_testing_with_overrides(
+    authenticated_client: TestClient,
+    auth_headers: dict,
+    db_session: Session,
+):
+    """Testing a saved API with overrides merges parameters without mutating saved API."""
+    api_payload = {
+        "name": "Inventory Service",
+        "url": "https://api.inventory.com/v1/items",
+        "method": "GET",
+        "authType": "bearer",
+        "secret": "original-secret-key",
+        "expectedStatus": 200,
+        "timeoutMs": 5000,
+        "intervalSec": 60,
+        "maxLatencyMs": 1000,
+        "errorRateThreshold": 5.0,
+        "expectedAvailability": 99.0,
+        "riskThreshold": 70.0,
+    }
+    create_resp = authenticated_client.post(
+        "/api/v1/apis",
+        json=api_payload,
+        headers=auth_headers,
+    )
+    assert create_resp.status_code == 201
+    api_id = create_resp.json()["id"]
+
+    mock_resp_tuple = (
+        201,
+        {"content-type": "application/json", "x-custom-override": "custom-val"},
+        '{"status": "created"}',
+        150.0,
+    )
+
+    override_body = {
+        "method": "POST",
+        "headers": [{"key": "X-Custom-Header", "value": "TestOverride"}],
+        "queryParams": [{"key": "env", "value": "staging"}],
+        "body": '{"sku": "ABC-123"}',
+        "expectedStatus": 201,
+        "timeoutMs": 8000,
+    }
+
+    with patch("app.services.test_service.execute_safe_request", return_value=mock_resp_tuple) as mock_exec:
+        test_resp = authenticated_client.post(
+            f"/api/v1/apis/{api_id}/test",
+            json=override_body,
+            headers=auth_headers,
+        )
+
+    assert test_resp.status_code == 200
+    test_data = test_resp.json()
+    assert test_data["passed"] is True
+    assert test_data["expectedStatus"] == 201
+    assert test_data["statusCode"] == 201
+
+    # Verify mock was called with merged overrides
+    _, kwargs = mock_exec.call_args
+    assert kwargs["method"] == "POST"
+    assert kwargs["body"] == '{"sku": "ABC-123"}'
+    assert kwargs["timeout_ms"] == 8000
+    assert kwargs["headers"].get("X-Custom-Header") == "TestOverride"
+    assert kwargs["params"].get("env") == "staging"
+
+    # Verify database model itself was NOT mutated
+    api = db_session.scalar(select(ApiEndpoint).where(ApiEndpoint.id == api_id))
+    assert api.method == "GET"
+    assert api.expected_status == 200
+    assert api.timeout_ms == 5000

@@ -29,6 +29,11 @@ def test_register_user_success(client: TestClient, db_session: Session):
     assert user_in_db.password_hash != "SecurePassword123!"
     assert user_in_db.password_hash.startswith("$argon2id$")
 
+    # Verify session and csrf cookies are issued upon registration
+    assert "apishield_session" in response.cookies
+    assert "apishield_csrf" in response.cookies
+    assert "X-CSRF-Token" in response.headers
+
 
 def test_register_duplicate_email_fails(client: TestClient, test_user: User):
     """Duplicate email registration returns 409 Conflict with standard error envelope."""
@@ -156,3 +161,42 @@ def test_csrf_endpoint_generates_token(client: TestClient):
     data = response.json()
     assert "csrfToken" in data
     assert response.cookies.get("apishield_csrf") == data["csrfToken"]
+
+
+def test_logout_without_csrf_is_forbidden(client: TestClient, test_user: User):
+    """Logout requires valid CSRF verification for state-changing call."""
+    login_resp = client.post(
+        "/api/v1/auth/login",
+        json={"email": test_user.email, "password": "ValidPassword123!"},
+    )
+    assert login_resp.status_code == 200
+
+    # Attempt logout without X-CSRF-Token header
+    logout_resp = client.post("/api/v1/auth/logout")
+    assert logout_resp.status_code == 403
+    assert logout_resp.json()["error"]["code"] == "CSRF_ERROR"
+
+
+def test_expired_session_rejected(client: TestClient, test_user: User, db_session: Session):
+    """A session whose expires_at is in the past must be rejected with HTTP 401."""
+    from datetime import datetime, timedelta, timezone
+    from app.models.session import UserSession
+    from app.core.security import generate_session_token, hash_session_token
+
+    raw_token = generate_session_token()
+    token_hash = hash_session_token(raw_token)
+    past_time = datetime.now(timezone.utc) - timedelta(hours=2)
+
+    expired_session = UserSession(
+        user_id=test_user.id,
+        token_hash=token_hash,
+        expires_at=past_time,
+    )
+    db_session.add(expired_session)
+    db_session.commit()
+
+    client.cookies.set("apishield_session", raw_token)
+    resp = client.get("/api/v1/auth/me")
+    assert resp.status_code == 401
+    assert resp.json()["error"]["code"] == "UNAUTHORIZED"
+

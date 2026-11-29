@@ -25,6 +25,29 @@ class TestRequestSchema(BaseCamelModel):
         return clean
 
 
+class TestOverrideRequestSchema(BaseCamelModel):
+    url: Optional[str] = Field(None, min_length=1, max_length=2048)
+    method: Optional[HttpMethod] = None
+    query_params: Optional[List[KeyValueSchema]] = None
+    headers: Optional[List[KeyValueSchema]] = None
+    auth_type: Optional[AuthType] = None
+    secret: Optional[str] = Field(None, max_length=2048)
+    body: Optional[str] = Field(None, max_length=1048576)
+    expected_status: Optional[int] = Field(None, ge=100, le=599)
+    validation_rule: Optional[str] = Field(None, max_length=255)
+    timeout_ms: Optional[int] = Field(None, ge=500, le=30000)
+
+    @field_validator("url")
+    @classmethod
+    def validate_url(cls, v: Optional[str]) -> Optional[str]:
+        if v is not None:
+            clean = v.strip()
+            if not (clean.startswith("http://") or clean.startswith("https://")):
+                raise ValueError("URL must start with http:// or https://")
+            return clean
+        return v
+
+
 class ValidationResultSchema(BaseCamelModel):
     rule: str
     passed: bool

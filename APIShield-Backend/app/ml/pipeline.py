@@ -115,16 +115,27 @@ def evaluate_candidate_pipeline(
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="APIShield ML Pipeline")
-    parser.add_argument("action", choices=["prepare", "train", "evaluate-candidate"])
+    parser.add_argument("action", choices=["prepare", "train", "evaluate-candidate", "prepare-experimental"])
     parser.add_argument("--dataset-path", default=None)
     parser.add_argument("--output-dir", default="artifacts/experimental")
     parser.add_argument("--api-id", default=None)
+    parser.add_argument("--records", type=int, default=800)
+    parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
 
     if args.action == "prepare":
         path = args.dataset_path or "data/telemetry_dataset.json"
         res = prepare_dataset_from_db(output_path=path, api_id=args.api_id)
         print(json.dumps(res, indent=2))
+    elif args.action == "prepare-experimental":
+        from app.ml.dataset import generate_experimental_dataset
+        path = args.dataset_path or "data/experimental_telemetry_dataset.json"
+        res = generate_experimental_dataset(
+            total_records=args.records,
+            seed=args.seed,
+            output_path=path,
+        )
+        print(json.dumps({"status": res.get("status"), "samples_count": res.get("samples_count"), "path": path}, indent=2))
     elif args.action == "train":
         path = args.dataset_path or "data/telemetry_dataset.json"
         res = train_and_log_pipeline(dataset_path=path)

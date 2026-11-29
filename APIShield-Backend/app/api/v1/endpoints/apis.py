@@ -8,6 +8,7 @@ from app.schemas.api import (
     ApiEndpointUpdate,
 )
 from app.schemas.testing import (
+    TestOverrideRequestSchema,
     TestRequestSchema,
     TestResultResponse,
 )
@@ -149,9 +150,12 @@ def test_saved_api(
     api_id: str,
     db: DbSession,
     current_user: CurrentUser,
+    overrides: Optional[TestOverrideRequestSchema] = None,
 ) -> TestResultResponse:
-    """Execute a test on a saved API endpoint, decrypting credentials and applying SSRF protections."""
-    result = TestService.run_saved_api_test(db, current_user, api_id)
+    """Execute a test on a saved API endpoint, decrypting credentials and applying SSRF protections.
+    Accepts optional parameter overrides (headers, body, params, timeout) for custom test runs.
+    """
+    result = TestService.run_saved_api_test(db, current_user, api_id, overrides=overrides)
     if not result:
         raise AppException(
             status_code=status.HTTP_404_NOT_FOUND,

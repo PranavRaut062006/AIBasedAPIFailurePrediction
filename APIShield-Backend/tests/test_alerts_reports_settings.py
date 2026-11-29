@@ -352,3 +352,133 @@ def test_diagnostics_endpoint_remains_strictly_read_only(
 
     alerts_after = db_session.query(AlertRecord).filter(AlertRecord.api_id == test_api.id).count()
     assert alerts_after == alerts_before  # Read-only, no alerts created
+
+
+def test_user_settings_supports_frontend_preferences(
+    authenticated_client: TestClient,
+    auth_headers: dict,
+):
+    """Verify settings endpoint persists profile, monitoring, notifications, and app sections."""
+    settings_payload = {
+        "alert_cooldown_minutes": 25,
+        "latency_warning_threshold_ms": 1500.0,
+        "profile": {"name": "Alice Engineer", "email": "alice@company.com"},
+        "monitoring": {"defaultInterval": 30, "defaultRange": "7d", "compactTables": True},
+        "notifications": {"email": True, "highRisk": True, "failures": True, "latency": True},
+        "app": {"timezone": "America/New_York"},
+        "ml": {"horizonMin": 30, "riskThreshold": 0.8},
+    }
+
+    put_resp = authenticated_client.put(
+        "/api/v1/settings",
+        json=settings_payload,
+        headers=auth_headers,
+    )
+    assert put_resp.status_code == 200
+    data = put_resp.json()
+    assert data["alert_cooldown_minutes"] == 25
+    assert data["latency_warning_threshold_ms"] == 1500.0
+    assert data["profile"]["name"] == "Alice Engineer"
+    assert data["monitoring"]["compactTables"] is True
+    assert data["notifications"]["latency"] is True
+    assert data["app"]["timezone"] == "America/New_York"
+    assert data["ml"]["horizonMin"] == 30
+
+    # Verify retrieval
+    get_resp = authenticated_client.get("/api/v1/settings")
+    assert get_resp.status_code == 200
+    get_data = get_resp.json()
+    assert get_data["profile"]["name"] == "Alice Engineer"
+    assert get_data["app"]["timezone"] == "America/New_York"
+
+
+def test_fleet_diagnostics_endpoint_user_scoped(
+    authenticated_client: TestClient,
+    test_api: ApiEndpoint,
+    other_user: User,
+    db_session: Session,
+):
+    """Verify GET /api/v1/diagnostics returns findings across all user APIs with strict isolation."""
+    other_user_api = ApiEndpoint(
+        user_id=other_user.id,
+        name="Other User API",
+        url="https://api.otheruser.com",
+        method="GET",
+        expected_status=200,
+    )
+    db_session.add(other_user_api)
+    db_session.commit()
+
+    # Add failing telemetry to user's test_api
+    tr = TestResultRecord(
+        api_id=test_api.id,
+        user_id=test_api.user_id,
+        passed=False,
+        outcome="failure",
+        status_code=503,
+        expected_status=200,
+        latency_ms=3000.0,
+        tested_at=datetime.now(timezone.utc),
+    )
+    db_session.add(tr)
+    db_session.commit()
+
+    resp = authenticated_client.get("/api/v1/diagnostics?limit=10")
+    assert resp.status_code == 200
+    reports = resp.json()
+    assert isinstance(reports, list)
+    assert len(reports) >= 1
+
+    # Verify every report belongs to the authenticated user's APIs and NOT other_user_api
+    api_ids = [r["api_id"] for r in reports]
+    assert test_api.id in api_ids
+    assert other_user_api.id not in api_ids
+
+
+def test_unified_reports_history_and_fleet_csv(
+    authenticated_client: TestClient,
+    test_api: ApiEndpoint,
+    db_session: Session,
+):
+    """Verify GET /api/v1/reports/history and fleet-wide CSV export."""
+    # 1. Seed test result
+    tr = TestResultRecord(
+        api_id=test_api.id,
+        user_id=test_api.user_id,
+        passed=True,
+        outcome="success",
+        status_code=200,
+        expected_status=200,
+        latency_ms=110.0,
+        tested_at=datetime.now(timezone.utc),
+    )
+    db_session.add(tr)
+    db_session.commit()
+
+    # 2. Call history endpoint
+    hist_resp = authenticated_client.get("/api/v1/reports/history?limit=20")
+    assert hist_resp.status_code == 200
+    events = hist_resp.json()
+    assert isinstance(events, list)
+    assert len(events) >= 1
+    ev = events[0]
+    assert "category" in ev
+    assert "apiName" in ev
+    assert "status" in ev
+    assert "at" in ev
+
+    # 3. Call history with category filter
+    filtered_resp = authenticated_client.get("/api/v1/reports/history?category=test")
+    assert filtered_resp.status_code == 200
+    filtered = filtered_resp.json()
+    for item in filtered:
+        assert item["category"] == "test"
+
+    # 4. Fleet-wide CSV export (omitting apiId)
+    csv_resp = authenticated_client.get("/api/v1/reports/export-csv")
+    assert csv_resp.status_code == 200
+    assert csv_resp.headers["content-type"].startswith("text/csv")
+    assert "apishield_telemetry_fleet.csv" in csv_resp.headers["content-disposition"]
+    csv_text = csv_resp.text
+    assert "record_id,api_id,api_name" in csv_text
+    assert test_api.name in csv_text

@@ -82,25 +82,42 @@ class ReportService:
     def export_telemetry_csv(
         self,
         db: Session,
-        api_id: str,
         user_id: str,
+        api_id: Optional[str] = None,
         limit: int = 1000,
     ) -> str:
         """
         Exports sanitized monitoring observations as CSV.
+        If api_id is provided and not 'all', exports for that API.
+        If api_id is omitted or 'all', exports across all user APIs.
         Explicitly excludes authorization headers, session cookies, and sensitive tokens.
         """
-        api = db.query(ApiEndpoint).filter(ApiEndpoint.id == api_id, ApiEndpoint.user_id == user_id).first()
-        if not api:
-            raise AppException(status_code=404, code="NOT_FOUND", message="API endpoint not found")
+        api_map: Dict[str, str] = {}
+        if api_id and api_id != "all":
+            api = db.query(ApiEndpoint).filter(ApiEndpoint.id == api_id, ApiEndpoint.user_id == user_id).first()
+            if not api:
+                raise AppException(status_code=404, code="NOT_FOUND", message="API endpoint not found")
+            api_map[api.id] = api.name
 
-        records = (
-            db.query(TestResultRecord)
-            .filter(TestResultRecord.api_id == api_id)
-            .order_by(TestResultRecord.tested_at.desc())
-            .limit(limit)
-            .all()
-        )
+            records = (
+                db.query(TestResultRecord)
+                .filter(TestResultRecord.api_id == api_id)
+                .order_by(TestResultRecord.tested_at.desc())
+                .limit(limit)
+                .all()
+            )
+        else:
+            user_apis = db.query(ApiEndpoint).filter(ApiEndpoint.user_id == user_id).all()
+            api_map = {a.id: a.name for a in user_apis}
+            user_api_ids = list(api_map.keys())
+
+            records = (
+                db.query(TestResultRecord)
+                .filter(TestResultRecord.user_id == user_id)
+                .order_by(TestResultRecord.tested_at.desc())
+                .limit(limit)
+                .all()
+            )
 
         output = io.StringIO()
         writer = csv.writer(output)
@@ -122,7 +139,7 @@ class ReportService:
             writer.writerow([
                 sanitize_csv_cell(r.id),
                 sanitize_csv_cell(r.api_id),
-                sanitize_csv_cell(api.name),
+                sanitize_csv_cell(api_map.get(r.api_id, "API Endpoint")),
                 sanitize_csv_cell(r.tested_at.isoformat() if r.tested_at else ""),
                 sanitize_csv_cell(r.passed),
                 sanitize_csv_cell(r.outcome),
@@ -133,3 +150,87 @@ class ReportService:
             ])
 
         return output.getvalue()
+
+    def get_unified_history(
+        self,
+        db: Session,
+        user_id: str,
+        category: Optional[str] = None,
+        limit: int = 100,
+    ) -> List[Dict[str, Any]]:
+        """Aggregates tests, predictions, and alerts into a unified chronological history."""
+        user_apis = db.query(ApiEndpoint).filter(ApiEndpoint.user_id == user_id).all()
+        api_map = {a.id: a.name for a in user_apis}
+        events: List[Dict[str, Any]] = []
+
+        # 1. Tests & Failures
+        if category in (None, "all", "test", "failure"):
+            tests = (
+                db.query(TestResultRecord)
+                .filter(TestResultRecord.user_id == user_id)
+                .order_by(TestResultRecord.tested_at.desc())
+                .limit(limit)
+                .all()
+            )
+            for t in tests:
+                cat = "test" if t.passed else "failure"
+                if category not in (None, "all") and category != cat:
+                    continue
+                events.append({
+                    "id": f"test_{t.id}",
+                    "category": cat,
+                    "api_name": api_map.get(t.api_id, "Ad-hoc Probe"),
+                    "description": f"{t.outcome.upper()} response (HTTP {t.status_code or 'none'}) in {t.latency_ms or 0:.1f}ms",
+                    "status": "passed" if t.passed else "failed",
+                    "status_code": t.status_code,
+                    "latency_ms": t.latency_ms,
+                    "risk_score": None,
+                    "at": t.tested_at.isoformat() if t.tested_at else datetime.now(timezone.utc).isoformat(),
+                })
+
+        # 2. Predictions
+        if category in (None, "all", "prediction"):
+            preds = (
+                db.query(PredictionRecord)
+                .filter(PredictionRecord.user_id == user_id)
+                .order_by(PredictionRecord.created_at.desc())
+                .limit(limit)
+                .all()
+            )
+            for p in preds:
+                events.append({
+                    "id": f"pred_{p.id}",
+                    "category": "prediction",
+                    "api_name": api_map.get(p.api_id, "API Endpoint"),
+                    "description": f"Predicted {p.risk_level.upper()} risk ({p.risk_score:.1f}%) via {p.provenance}",
+                    "status": p.risk_level,
+                    "status_code": None,
+                    "latency_ms": None,
+                    "risk_score": p.risk_score,
+                    "at": p.created_at.isoformat() if p.created_at else datetime.now(timezone.utc).isoformat(),
+                })
+
+        # 3. Alerts
+        if category in (None, "all", "alert"):
+            alerts = (
+                db.query(AlertRecord)
+                .filter(AlertRecord.user_id == user_id)
+                .order_by(AlertRecord.created_at.desc())
+                .limit(limit)
+                .all()
+            )
+            for a in alerts:
+                events.append({
+                    "id": f"alert_{a.id}",
+                    "category": "alert",
+                    "api_name": api_map.get(a.api_id, "API Endpoint"),
+                    "description": f"{a.severity.upper()}: {a.title}",
+                    "status": a.status,
+                    "status_code": None,
+                    "latency_ms": None,
+                    "risk_score": None,
+                    "at": a.created_at.isoformat() if a.created_at else datetime.now(timezone.utc).isoformat(),
+                })
+
+        events.sort(key=lambda e: e["at"], reverse=True)
+        return events[:limit]

@@ -1,4 +1,4 @@
-from typing import Any, Dict
+from typing import Any, Dict, List
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppException
@@ -49,3 +49,62 @@ class DiagnosticService:
             latency_threshold_ms=float(api.max_latency_ms),
             availability_target=float(api.expected_availability),
         )
+
+    def get_fleet_diagnostics(
+        self,
+        db: Session,
+        user_id: str,
+        limit: int = 50,
+    ) -> List[Dict[str, Any]]:
+        """Analyzes telemetry across all APIs owned by the user, ordered by priority."""
+        apis = (
+            db.query(ApiEndpoint)
+            .filter(ApiEndpoint.user_id == user_id)
+            .order_by(ApiEndpoint.created_at.desc())
+            .limit(limit)
+            .all()
+        )
+
+        if not apis:
+            return []
+
+        api_ids = [api.id for api in apis]
+
+        # Batch load recent test result records for all fetched APIs to eliminate N+1 queries
+        all_tests = (
+            db.query(TestResultRecord)
+            .filter(TestResultRecord.api_id.in_(api_ids))
+            .order_by(TestResultRecord.tested_at.desc())
+            .all()
+        )
+
+        tests_by_api: Dict[str, List[TestResultRecord]] = {aid: [] for aid in api_ids}
+        for t in all_tests:
+            if len(tests_by_api[t.api_id]) < 20:
+                tests_by_api[t.api_id].append(t)
+
+        results: List[Dict[str, Any]] = []
+        for api in apis:
+            recent_tests = tests_by_api.get(api.id, [])
+            obs = [
+                {
+                    "passed": t.passed,
+                    "outcome": t.outcome,
+                    "status_code": t.status_code,
+                    "latency_ms": t.latency_ms,
+                    "tested_at": t.tested_at,
+                }
+                for t in reversed(recent_tests)
+            ]
+
+            features = extract_features_from_observations(obs)
+            report = self.engine.analyze(
+                api_id=api.id,
+                api_name=api.name,
+                features=features,
+                latency_threshold_ms=float(api.max_latency_ms),
+                availability_target=float(api.expected_availability),
+            )
+            results.append(report)
+
+        return results

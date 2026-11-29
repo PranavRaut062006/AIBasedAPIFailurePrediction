@@ -27,6 +27,39 @@ def test_production_rejects_short_secret(monkeypatch):
     assert "at least 32 characters long" in str(excinfo.value)
 
 
+def test_production_rejects_debug_enabled(monkeypatch):
+    """Production configuration must reject DEBUG=True."""
+    strong_secret = "c987f2e105d10984a1e948f2a1b94e019f390d4e928a719c8f2b1d0e49f82a17"
+    strong_enc_key = "1YQPxaczA0AzH2MIGJZI48m83ps-A-iyCEstmJ1tSk8="
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("SECRET_KEY", strong_secret)
+    monkeypatch.setenv("CREDENTIALS_ENCRYPTION_KEY", strong_enc_key)
+    monkeypatch.setenv("SESSION_COOKIE_SECURE", "true")
+    monkeypatch.setenv("DEBUG", "true")
+
+    with pytest.raises(ValidationError) as excinfo:
+        Settings()
+
+    assert "DEBUG must be False" in str(excinfo.value)
+
+
+def test_production_requires_session_cookie_secure(monkeypatch):
+    """Production configuration must require SESSION_COOKIE_SECURE=True."""
+    strong_secret = "c987f2e105d10984a1e948f2a1b94e019f390d4e928a719c8f2b1d0e49f82a17"
+    strong_enc_key = "1YQPxaczA0AzH2MIGJZI48m83ps-A-iyCEstmJ1tSk8="
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("SECRET_KEY", strong_secret)
+    monkeypatch.setenv("CREDENTIALS_ENCRYPTION_KEY", strong_enc_key)
+    monkeypatch.setenv("SESSION_COOKIE_SECURE", "false")
+    monkeypatch.setenv("DEBUG", "false")
+
+    with pytest.raises(ValidationError) as excinfo:
+        Settings()
+
+    assert "SESSION_COOKIE_SECURE must be True" in str(excinfo.value)
+
+
+
 def test_production_rejects_placeholder_secret(monkeypatch):
     """Production configuration must reject placeholder or change-me secrets."""
     monkeypatch.setenv("ENVIRONMENT", "production")
@@ -56,6 +89,8 @@ def test_production_accepts_strong_explicit_secret(monkeypatch):
     monkeypatch.setenv("ENVIRONMENT", "production")
     monkeypatch.setenv("SECRET_KEY", strong_secret)
     monkeypatch.setenv("CREDENTIALS_ENCRYPTION_KEY", strong_enc_key)
+    monkeypatch.setenv("SESSION_COOKIE_SECURE", "true")
+    monkeypatch.setenv("DEBUG", "false")
 
     config = Settings()
     assert config.ENVIRONMENT == "production"
@@ -123,3 +158,36 @@ def test_development_rejects_short_secret(monkeypatch):
         Settings()
 
     assert "at least 32 characters long" in str(excinfo.value)
+
+
+def test_production_rejects_debug_enabled(monkeypatch):
+    """Production configuration must reject DEBUG=True."""
+    strong_secret = "c987f2e105d10984a1e948f2a1b94e019f390d4e928a719c8f2b1d0e49f82a17"
+    strong_enc_key = "1YQPxaczA0AzH2MIGJZI48m83ps-A-iyCEstmJ1tSk8="
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("SECRET_KEY", strong_secret)
+    monkeypatch.setenv("CREDENTIALS_ENCRYPTION_KEY", strong_enc_key)
+    monkeypatch.setenv("SESSION_COOKIE_SECURE", "true")
+    monkeypatch.setenv("DEBUG", "true")
+
+    with pytest.raises(ValidationError) as excinfo:
+        Settings()
+
+    assert "DEBUG must be False" in str(excinfo.value)
+
+
+def test_production_requires_session_cookie_secure(monkeypatch):
+    """Production configuration must require SESSION_COOKIE_SECURE=True."""
+    strong_secret = "c987f2e105d10984a1e948f2a1b94e019f390d4e928a719c8f2b1d0e49f82a17"
+    strong_enc_key = "1YQPxaczA0AzH2MIGJZI48m83ps-A-iyCEstmJ1tSk8="
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("SECRET_KEY", strong_secret)
+    monkeypatch.setenv("CREDENTIALS_ENCRYPTION_KEY", strong_enc_key)
+    monkeypatch.setenv("SESSION_COOKIE_SECURE", "false")
+    monkeypatch.setenv("DEBUG", "false")
+
+    with pytest.raises(ValidationError) as excinfo:
+        Settings()
+
+    assert "SESSION_COOKIE_SECURE must be True" in str(excinfo.value)
+

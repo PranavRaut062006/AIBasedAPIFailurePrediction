@@ -42,6 +42,15 @@ class ApiEndpointInput(BaseCamelModel):
     risk_threshold: float = Field(default=70.0, ge=0.0, le=100.0)
     monitoring: bool = False
 
+    @field_validator("risk_threshold", mode="before")
+    @classmethod
+    def normalize_risk_threshold(cls, v: Any) -> Any:
+        """Normalizes decimal scale (0 < v <= 1.0, e.g. 0.70) to percentage scale (e.g. 70.0)."""
+        if v is not None and isinstance(v, (int, float)):
+            if 0.0 < float(v) <= 1.0:
+                return float(v) * 100.0
+        return v
+
     @field_validator("name")
     @classmethod
     def validate_name(cls, v: str) -> str:
@@ -77,6 +86,15 @@ class ApiEndpointUpdate(BaseCamelModel):
     expected_availability: Optional[float] = Field(None, ge=0.0, le=100.0)
     risk_threshold: Optional[float] = Field(None, ge=0.0, le=100.0)
     monitoring: Optional[bool] = None
+
+    @field_validator("risk_threshold", mode="before")
+    @classmethod
+    def normalize_risk_threshold(cls, v: Any) -> Any:
+        """Normalizes decimal scale (0 < v <= 1.0, e.g. 0.70) to percentage scale (e.g. 70.0)."""
+        if v is not None and isinstance(v, (int, float)):
+            if 0.0 < float(v) <= 1.0:
+                return float(v) * 100.0
+        return v
 
     @field_validator("name")
     @classmethod

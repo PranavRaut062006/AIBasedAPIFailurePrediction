@@ -1,4 +1,25 @@
 stages:
+  prepare_experimental:
+    cmd: python -m app.ml.pipeline prepare-experimental --dataset-path data/experimental_telemetry_dataset.json
+    deps:
+      - app/ml/dataset.py
+      - app/ml/pipeline.py
+    outs:
+      - data/experimental_telemetry_dataset.json:
+          cache: true
+
+  evaluate_candidate:
+    cmd: python -m app.ml.pipeline evaluate-candidate --dataset-path data/experimental_telemetry_dataset.json --output-dir artifacts/experimental
+    deps:
+      - data/experimental_telemetry_dataset.json
+      - app/ml/candidate_evaluator.py
+      - app/ml/pipeline.py
+    outs:
+      - artifacts/experimental/candidate_model.joblib:
+          cache: false
+      - artifacts/experimental/candidate_evaluation_report.json:
+          cache: false
+
   prepare_dataset:
     cmd: python -m app.ml.pipeline prepare --dataset-path data/telemetry_dataset.json
     deps:

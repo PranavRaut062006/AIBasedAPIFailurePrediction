@@ -1,6 +1,7 @@
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, ConfigDict, Field
+from app.schemas.api import BaseCamelModel
 
 
 # --- Prediction Schemas ---
@@ -84,6 +85,8 @@ class AlertListResponse(BaseModel):
 # --- Settings Schemas ---
 
 class UserSettingsSchema(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
     alert_cooldown_minutes: int = Field(15, ge=1, le=1440)
     latency_warning_threshold_ms: float = Field(1000.0, ge=10.0, le=60000.0)
     error_rate_threshold_percent: float = Field(5.0, ge=0.0, le=100.0)
@@ -91,9 +94,16 @@ class UserSettingsSchema(BaseModel):
     risk_alert_threshold: float = Field(70.0, ge=0.0, le=100.0)
     enable_auto_diagnostics: bool = True
     webhook_url: Optional[str] = None
+    profile: Optional[Dict[str, Any]] = None
+    monitoring: Optional[Dict[str, Any]] = None
+    notifications: Optional[Dict[str, Any]] = None
+    app: Optional[Dict[str, Any]] = None
+    ml: Optional[Dict[str, Any]] = None
 
 
 class UserSettingsUpdate(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
     alert_cooldown_minutes: Optional[int] = Field(None, ge=1, le=1440)
     latency_warning_threshold_ms: Optional[float] = Field(None, ge=10.0, le=60000.0)
     error_rate_threshold_percent: Optional[float] = Field(None, ge=0.0, le=100.0)
@@ -101,9 +111,26 @@ class UserSettingsUpdate(BaseModel):
     risk_alert_threshold: Optional[float] = Field(None, ge=0.0, le=100.0)
     enable_auto_diagnostics: Optional[bool] = None
     webhook_url: Optional[str] = None
+    profile: Optional[Dict[str, Any]] = None
+    monitoring: Optional[Dict[str, Any]] = None
+    notifications: Optional[Dict[str, Any]] = None
+    app: Optional[Dict[str, Any]] = None
+    ml: Optional[Dict[str, Any]] = None
 
 
 # --- Report Schemas ---
+
+class HistoryEventSchema(BaseCamelModel):
+    id: str
+    category: str
+    api_name: str
+    description: str
+    status: str
+    status_code: Optional[int] = None
+    latency_ms: Optional[float] = None
+    risk_score: Optional[float] = None
+    at: str
+
 
 class MonitoringReportSummary(BaseModel):
     api_id: str

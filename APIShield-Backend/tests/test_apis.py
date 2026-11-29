@@ -285,3 +285,41 @@ def test_delete_api_returns_204(
         headers=auth_headers,
     )
     assert del_again.status_code == 404
+
+
+def test_risk_threshold_decimal_normalization(
+    authenticated_client: TestClient,
+    auth_headers: dict,
+):
+    """Verify that decimal riskThreshold (0.75) is normalized to percentage (75.0) on create and update."""
+    payload = sample_api_payload()
+    payload["riskThreshold"] = 0.75  # Frontend format
+
+    create_resp = authenticated_client.post(
+        "/api/v1/apis",
+        json=payload,
+        headers=auth_headers,
+    )
+    assert create_resp.status_code == 201
+    created_data = create_resp.json()
+    assert created_data["riskThreshold"] == 75.0
+
+    api_id = created_data["id"]
+
+    # Verify update also normalizes decimal format
+    patch_resp = authenticated_client.patch(
+        f"/api/v1/apis/{api_id}",
+        json={"riskThreshold": 0.85},
+        headers=auth_headers,
+    )
+    assert patch_resp.status_code == 200
+    assert patch_resp.json()["riskThreshold"] == 85.0
+
+    # Verify percentage format (60.0) is preserved
+    patch_resp_pct = authenticated_client.patch(
+        f"/api/v1/apis/{api_id}",
+        json={"riskThreshold": 60.0},
+        headers=auth_headers,
+    )
+    assert patch_resp_pct.status_code == 200
+    assert patch_resp_pct.json()["riskThreshold"] == 60.0

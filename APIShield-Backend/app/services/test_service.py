@@ -13,6 +13,7 @@ from app.models.test_result import TestResultRecord
 from app.models.user import User
 from app.schemas.api import KeyValueSchema
 from app.schemas.testing import (
+    TestOverrideRequestSchema,
     TestRequestSchema,
     TestResultResponse,
     ValidationResultSchema,
@@ -110,11 +111,13 @@ class TestService:
         user: Optional[User] = None,
         api_id: str = "",
         is_automated: bool = False,
+        overrides: Optional[TestOverrideRequestSchema] = None,
     ) -> Optional[TestResultResponse]:
         """Execute test for a saved API, enforce SSRF, and persist history.
 
         If user is provided, validates ownership.
         If is_automated is True, omits body and headers from persistent storage to minimize overhead and data leakage.
+        If overrides are provided, merges them for this execution without mutating saved configuration.
         """
         if user is not None:
             stmt = select(ApiEndpoint).where(
@@ -130,6 +133,15 @@ class TestService:
 
         target_user_id = user.id if user is not None else api.user_id
 
+        # Determine effective execution parameters
+        effective_url = (overrides.url if overrides and overrides.url is not None else api.url)
+        effective_method = (overrides.method if overrides and overrides.method is not None else api.method)
+        effective_expected_status = (overrides.expected_status if overrides and overrides.expected_status is not None else api.expected_status)
+        effective_validation_rule = (overrides.validation_rule if overrides and overrides.validation_rule is not None else api.validation_rule)
+        effective_timeout_ms = (overrides.timeout_ms if overrides and overrides.timeout_ms is not None else api.timeout_ms)
+        effective_body = (overrides.body if overrides and overrides.body is not None else api.body)
+        effective_auth_type = (overrides.auth_type if overrides and overrides.auth_type is not None else api.auth_type)
+
         # Build request headers
         req_headers: Dict[str, str] = {}
         for h in api.headers or []:
@@ -137,21 +149,38 @@ class TestService:
                 req_headers[h["key"]] = h.get("value", "")
 
         # Inject credentials based on authType if configured
-        if api.encrypted_secret and api.auth_type != "none":
-            secret = decrypt_credential(api.encrypted_secret)
-            if api.auth_type == "bearer":
-                req_headers["Authorization"] = f"Bearer {secret}"
-            elif api.auth_type == "api_key":
-                req_headers["X-API-Key"] = secret
-            elif api.auth_type == "basic":
-                encoded = base64.b64encode(secret.encode("utf-8")).decode("utf-8")
+        effective_secret = None
+        if overrides and overrides.secret is not None:
+            effective_secret = overrides.secret
+        elif api.encrypted_secret and effective_auth_type != "none":
+            effective_secret = decrypt_credential(api.encrypted_secret)
+
+        if effective_secret and effective_auth_type != "none":
+            if effective_auth_type == "bearer":
+                req_headers["Authorization"] = f"Bearer {effective_secret}"
+            elif effective_auth_type == "api_key":
+                req_headers["X-API-Key"] = effective_secret
+            elif effective_auth_type == "basic":
+                encoded = base64.b64encode(effective_secret.encode("utf-8")).decode("utf-8")
                 req_headers["Authorization"] = f"Basic {encoded}"
+
+        # If override headers provided, merge them
+        if overrides and overrides.headers:
+            for h in overrides.headers:
+                if h.key:
+                    req_headers[h.key] = h.value
 
         # Build query parameters
         req_params: Dict[str, str] = {}
         for q in api.query_params or []:
             if isinstance(q, dict) and q.get("key"):
                 req_params[q["key"]] = q.get("value", "")
+
+        # If override query_params provided, merge them
+        if overrides and overrides.query_params:
+            for q in overrides.query_params:
+                if q.key:
+                    req_params[q.key] = q.value
 
         tested_at_dt = datetime.now(timezone.utc)
         outcome: str
@@ -165,17 +194,17 @@ class TestService:
 
         try:
             status_code, resp_headers, resp_body, latency_ms = execute_safe_request(
-                url=api.url,
-                method=api.method,
+                url=effective_url,
+                method=effective_method,
                 headers=req_headers,
                 params=req_params,
-                body=api.body,
-                timeout_ms=api.timeout_ms,
+                body=effective_body,
+                timeout_ms=effective_timeout_ms,
             )
             passed, validations = evaluate_validations(
-                expected_status=api.expected_status,
+                expected_status=effective_expected_status,
                 actual_status=status_code,
-                validation_rule=api.validation_rule,
+                validation_rule=effective_validation_rule,
                 response_body=resp_body,
             )
             outcome = "success" if passed else "failure"
@@ -184,9 +213,9 @@ class TestService:
             outcome = "timeout"
             error_msg = str(te)
             passed, validations = evaluate_validations(
-                expected_status=api.expected_status,
+                expected_status=effective_expected_status,
                 actual_status=None,
-                validation_rule=api.validation_rule,
+                validation_rule=effective_validation_rule,
                 response_body="",
             )
         except SSRFProtectionError as se:
@@ -246,7 +275,7 @@ class TestService:
             passed=passed,
             outcome=outcome,
             status_code=status_code,
-            expected_status=api.expected_status,
+            expected_status=effective_expected_status,
             latency_ms=latency_ms,
             headers=stored_headers,
             body=stored_body,
@@ -282,7 +311,7 @@ class TestService:
             passed=passed,
             outcome=outcome,  # type: ignore[arg-type]
             status_code=status_code,
-            expected_status=api.expected_status,
+            expected_status=effective_expected_status,
             latency_ms=latency_ms,
             headers=masked_headers,
             body=resp_body,
