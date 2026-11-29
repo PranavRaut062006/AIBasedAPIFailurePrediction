@@ -3,7 +3,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { ArrowLeft } from "lucide-react";
 import { apiQo, qk } from "@/lib/queries";
-import { services } from "@/lib/services";
+import { isDemo, services } from "@/lib/services";
 import type { ApiEndpointInput } from "@/lib/types";
 import { ApiForm } from "@/components/api-form";
 import { DemoTag } from "@/components/shared";
@@ -48,7 +48,7 @@ function EditApiPage() {
       </Link>
       <div className="mt-3 mb-6 flex flex-wrap items-center gap-3">
         <h1 className="text-xl font-semibold tracking-tight">Edit {api.name}</h1>
-        <DemoTag>Changes are simulated</DemoTag>
+        {isDemo && <DemoTag>Changes are simulated</DemoTag>}
       </div>
       <ApiForm
         api={api}

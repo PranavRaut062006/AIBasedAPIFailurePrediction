@@ -5,7 +5,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { Eye, EyeOff, Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { services } from "@/lib/services";
+import { isDemo, services } from "@/lib/services";
 import { AuthShell } from "@/components/auth-shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -39,7 +39,7 @@ type FormValues = z.infer<typeof schema>;
 function SignupPage() {
   const router = useRouter();
   const [show, setShow] = useState(false);
-  const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm<FormValues>({
+  const { register, handleSubmit, formState: { errors, isSubmitting }, setError } = useForm<FormValues>({
     resolver: zodResolver(schema),
     defaultValues: { name: "", email: "", password: "", confirm: "" },
   });
@@ -49,14 +49,25 @@ function SignupPage() {
       await services.auth.signup(values.name, values.email, values.password);
       toast.success("Account created successfully", { description: "You can now sign in with your credentials." });
       await router.navigate({ to: "/login" });
-    } catch (err: any) {
-      toast.error(err?.message || "Registration failed. Please try again.");
+    } catch (err: unknown) {
+      const message = err instanceof Error && err.message ? err.message : "Registration failed. Please try again.";
+      setError("root", { message });
+      toast.error(message);
     }
   };
 
 
   return (
-    <AuthShell title="Create account" description="Try APIShield with a simulated workspace." footer={<span>Already have a demo account? <Link to="/login" className="font-medium text-primary underline-offset-4 hover:underline">Sign in</Link></span>}>
+    <AuthShell
+      title="Create account"
+      description={isDemo ? "Try APIShield with a simulated workspace." : "Create an APIShield account to monitor your APIs."}
+      footer={
+        <span>
+          Already have an account?{" "}
+          <Link to="/login" className="font-medium text-primary underline-offset-4 hover:underline">Sign in</Link>
+        </span>
+      }
+    >
       <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
         <div className="space-y-1.5">
           <Label htmlFor="name">Display name</Label>
@@ -83,9 +94,10 @@ function SignupPage() {
           <Input id="confirm" type={show ? "text" : "password"} autoComplete="new-password" aria-invalid={!!errors.confirm} {...register("confirm")} />
           {errors.confirm && <p className="text-xs text-danger">{errors.confirm.message}</p>}
         </div>
+        {errors.root && <p className="text-xs text-danger">{errors.root.message}</p>}
         <Button type="submit" className="w-full" disabled={isSubmitting}>
           {isSubmitting && <Loader2 className="size-4 animate-spin" aria-hidden />}
-          Create demo account
+          {isDemo ? "Create demo account" : "Create account"}
         </Button>
       </form>
     </AuthShell>

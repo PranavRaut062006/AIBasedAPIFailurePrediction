@@ -3,8 +3,8 @@ import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { CircleCheck, Loader2, Mail } from "lucide-react";
-import { services } from "@/lib/services";
+import { AlertCircle, CircleCheck, Loader2, Mail } from "lucide-react";
+import { isDemo, services } from "@/lib/services";
 import { AuthShell } from "@/components/auth-shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -31,23 +31,40 @@ type FormValues = z.infer<typeof schema>;
 
 function ForgotPasswordPage() {
   const [sentTo, setSentTo] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm<FormValues>({
     resolver: zodResolver(schema),
     defaultValues: { email: "" },
   });
 
   const onSubmit = async (values: FormValues) => {
-    await services.auth.requestReset(values.email);
-    setSentTo(values.email);
+    setError(null);
+    try {
+      await services.auth.requestReset(values.email);
+      setSentTo(values.email);
+    } catch (err: unknown) {
+      setError(err instanceof Error && err.message ? err.message : "Password recovery is unavailable.");
+    }
   };
 
   return (
     <AuthShell
       title="Reset password"
-      description="We'll send a reset link to your email."
+      description={isDemo ? "We'll send a reset link to your email." : "Password recovery is not yet supported by the backend."}
       footer={<span>Remembered it? <Link to="/login" className="font-medium text-primary underline-offset-4 hover:underline">Back to sign in</Link></span>}
     >
-      {sentTo ? (
+      {!isDemo ? (
+        <div className="flex flex-col items-center gap-3 py-4 text-center">
+          <AlertCircle className="size-8 text-muted-foreground" aria-hidden />
+          <p className="text-sm font-medium">Password recovery unavailable</p>
+          <p className="text-xs text-muted-foreground">
+            The backend does not currently provide a password-reset endpoint. Contact your workspace administrator to reset your credentials.
+          </p>
+          <Button asChild variant="outline" size="sm">
+            <Link to="/login">Back to sign in</Link>
+          </Button>
+        </div>
+      ) : sentTo ? (
         <div className="flex flex-col items-center gap-3 py-4 text-center">
           <CircleCheck className="size-8 text-success" aria-hidden />
           <p className="text-sm font-medium">Reset link sent to {sentTo}</p>
@@ -68,6 +85,7 @@ function ForgotPasswordPage() {
             </div>
             {errors.email && <p className="text-xs text-danger">{errors.email.message}</p>}
           </div>
+          {error && <p className="text-xs text-danger">{error}</p>}
           <Button type="submit" className="w-full" disabled={isSubmitting}>
             {isSubmitting && <Loader2 className="size-4 animate-spin" aria-hidden />}
             Send reset link

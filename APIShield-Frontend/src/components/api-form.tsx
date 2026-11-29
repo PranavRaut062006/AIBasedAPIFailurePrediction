@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Plus, X } from "lucide-react";
+import { isDemo } from "@/lib/services";
 import type { ApiEndpoint, ApiEndpointInput, AuthType, HttpMethod, KeyValue } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -92,7 +93,7 @@ function validate(s: FormState): Partial<Record<keyof FormState, string>> {
   if (s.maxLatencyMs <= 0) errors.maxLatencyMs = "Latency limit must be positive.";
   if (s.errorRateThreshold < 0 || s.errorRateThreshold > 100) errors.errorRateThreshold = "Error rate threshold must be 0–100%.";
   if (s.expectedAvailability <= 0 || s.expectedAvailability > 100) errors.expectedAvailability = "Availability must be between 0 and 100%.";
-  if (s.riskThreshold <= 0 || s.riskThreshold >= 1) errors.riskThreshold = "Risk threshold must be between 0 and 1.";
+  if (!Number.isFinite(s.riskThreshold) || s.riskThreshold < 0 || s.riskThreshold > 1) errors.riskThreshold = "Risk threshold must be between 0 and 1.";
   return errors;
 }
 
@@ -203,7 +204,9 @@ export function ApiForm({ api, onSubmit, saving, submitLabel }: { api?: ApiEndpo
               placeholder={api ? "Leave blank to keep the existing secret" : "Token or API key"}
               autoComplete="off"
             />
-            <p className="mt-1 text-xs text-muted-foreground">Stored securely and never displayed again. Simulated in this demo build.</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Stored securely and never displayed again.{isDemo ? " Simulated in this demo build." : ""}
+            </p>
           </div>
         </div>
       </Panel>

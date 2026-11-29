@@ -1,5 +1,7 @@
-import type { ReactNode } from "react";
-import { Link, Outlet, useRouterState, type ErrorComponentProps } from "@tanstack/react-router";
+import { useState, type ReactNode } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, Outlet, useNavigate, useRouterState, type ErrorComponentProps } from "@tanstack/react-router";
+import { toast } from "sonner";
 import {
   Activity,
   BellRing,
@@ -11,7 +13,7 @@ import {
   FlaskConical,
   Gauge,
   LayoutDashboard,
-  LogIn,
+  LogOut,
   Menu,
   Network,
   ScanSearch,
@@ -19,6 +21,8 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { meQo, qk } from "@/lib/queries";
+import { services } from "@/lib/services";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import {
@@ -29,32 +33,61 @@ import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/s
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "./shared";
 
-const DEMO_USER = { name: "Demo User", email: "demo@apishield.dev" };
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "U";
+  if (parts.length === 1) return (parts[0] ?? "U").slice(0, 2).toUpperCase();
+  return `${parts[0]?.[0] ?? ""}${parts[parts.length - 1]?.[0] ?? ""}`.toUpperCase();
+}
 
 /** User avatar + menu shown in the sidebar footer and the mobile header. */
 function UserMenu({ align }: { align?: "end" | "start" }) {
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const { data: user } = useQuery(meQo());
+  const [signingOut, setSigningOut] = useState(false);
+
+  const displayName = user?.name ?? "Account";
+  const displayEmail = user?.email ?? "";
+
+  const handleLogout = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    try {
+      await services.auth.logout();
+      queryClient.setQueryData(qk.me, null);
+      queryClient.clear();
+      toast.success("Signed out");
+      await navigate({ to: "/login" });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to sign out");
+    } finally {
+      setSigningOut(false);
+    }
+  };
+
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" className="h-9 w-full justify-start gap-2.5 px-2" aria-label="Open user menu">
           <Avatar className="size-7">
-            <AvatarFallback className="text-xs font-medium">DU</AvatarFallback>
+            <AvatarFallback className="text-xs font-medium">{getInitials(displayName)}</AvatarFallback>
           </Avatar>
-          <span className="min-w-0 flex-1 truncate text-left text-sm font-medium">{DEMO_USER.name}</span>
+          <span className="min-w-0 flex-1 truncate text-left text-sm font-medium">{displayName}</span>
           <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent {...(align && { align })} side="top" className="w-56">
         <DropdownMenuLabel>
-          <p className="text-sm font-medium">{DEMO_USER.name}</p>
-          <p className="truncate text-xs font-normal text-muted-foreground">{DEMO_USER.email}</p>
+          <p className="text-sm font-medium">{displayName}</p>
+          {displayEmail && <p className="truncate text-xs font-normal text-muted-foreground">{displayEmail}</p>}
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
         <DropdownMenuItem asChild>
           <Link to="/settings" className="cursor-pointer"><CircleUserRound className="size-4" aria-hidden /> Profile & settings</Link>
         </DropdownMenuItem>
-        <DropdownMenuItem asChild>
-          <Link to="/login" className="cursor-pointer"><LogIn className="size-4" aria-hidden /> Sign in screen</Link>
+        <DropdownMenuItem onSelect={handleLogout} disabled={signingOut} className="cursor-pointer text-danger focus:text-danger">
+          <LogOut className="size-4" aria-hidden /> {signingOut ? "Signing out…" : "Sign out"}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

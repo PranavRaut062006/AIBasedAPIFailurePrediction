@@ -4,12 +4,12 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { ArrowLeft, Pencil, ShieldAlert, Trash2 } from "lucide-react";
 import { alertsQo, apiQo, metricsQo, predictionsQo, qk } from "@/lib/queries";
-import { services } from "@/lib/services";
+import { isDemo, services } from "@/lib/services";
 import type { ApiEndpoint, TimeRange } from "@/lib/types";
 import { dateTime, ms, pct } from "@/lib/format";
 import { MetricChart, RangePicker } from "@/components/charts";
 import { TestHistory, TestRunner } from "@/components/test-runner";
-import { RelTime, ConfirmDialog, DemoTag, EmptyState, HealthBadge, KV, MetricCard, Panel, Pill, RiskBadge  } from "@/components/shared";
+import { RelTime, ConfirmDialog, DemoTag, EmptyState, ErrorState, HealthBadge, KV, LoadingRows, MetricCard, Panel, Pill, RiskBadge  } from "@/components/shared";
 import { PageError, PagePending } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -69,7 +69,7 @@ function ApiDetail() {
             <h1 className="truncate text-xl font-semibold tracking-tight">{api.name}</h1>
             <HealthBadge status={api.health} />
             <RiskBadge risk={api.risk} score={api.riskScore} />
-            <DemoTag>Simulated data</DemoTag>
+            {isDemo && <DemoTag>Simulated data</DemoTag>}
           </div>
           <p className="mt-1 truncate font-mono text-xs text-muted-foreground">
             <span className="mr-1.5 rounded bg-muted px-1 py-0.5 text-[10px] font-semibold">{api.method}</span>
@@ -202,7 +202,19 @@ function ApiDetail() {
 
 function PerformanceTab({ apiId, maxLatencyMs }: { apiId: string; maxLatencyMs: number }) {
   const [range, setRange] = useState<TimeRange>("24h");
-  const { data: metrics } = useQuery({ ...metricsQo(apiId, range), placeholderData: keepPreviousData });
+  const { data: metrics, isPending, isError, error, refetch } = useQuery({
+    ...metricsQo(apiId, range),
+    placeholderData: keepPreviousData,
+    retry: false,
+  });
+
+  if (isPending) {
+    return <LoadingRows rows={5} />;
+  }
+
+  if (isError) {
+    return <ErrorState message={(error as Error)?.message} onRetry={() => refetch()} />;
+  }
 
   return (
     <div className="space-y-4">

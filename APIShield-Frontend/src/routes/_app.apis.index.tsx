@@ -3,6 +3,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { FlaskConical, MoreHorizontal, Plus } from "lucide-react";
 import { apisQo } from "@/lib/queries";
+import { isDemo } from "@/lib/services";
 import { ms } from "@/lib/format";
 import { RelTime, DemoTag, EmptyState, HealthBadge, PageHeader, RiskBadge } from "@/components/shared";
 import { PageError, PagePending } from "@/components/layout";
@@ -47,7 +48,7 @@ function ApisPage() {
         }
       />
 
-      <DemoTag />
+      {isDemo && <DemoTag />}
 
       <div className="mt-4 rounded-lg border bg-card">
         {apis.length === 0 ? (
@@ -119,7 +120,9 @@ function ApisPage() {
               <FlaskConical className="size-4 text-primary" aria-hidden /> Quick test — {quickTestApi?.name}
             </DialogTitle>
             <DialogDescription>
-              One-off simulated test against the saved configuration. For full history, view the API details.
+              {isDemo
+                ? "One-off simulated test against the saved configuration. For full history, view the API details."
+                : "One-off test against the saved configuration. For full history, view the API details."}
             </DialogDescription>
           </DialogHeader>
           {quickTestApi && (

@@ -2,7 +2,7 @@ import { useMutation } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { Play, Plus, X } from "lucide-react";
-import { services } from "@/lib/services";
+import { isDemo, services } from "@/lib/services";
 import type { AuthType, HttpMethod, KeyValue, TestRequest, TestResult } from "@/lib/types";
 import { KeyValueList } from "@/components/api-form";
 import { TestResultView } from "@/components/test-runner";
@@ -81,6 +81,7 @@ function TestingPage() {
       queryParams: queryParams.filter((r) => r.key.trim()),
       headers: headers.filter((r) => r.key.trim()),
       authType,
+      secret: authType !== "none" ? secret.trim() || undefined : undefined,
       body: hasBody ? body.trim() || undefined : undefined,
       expectedStatus,
       validationRule: validationRule.trim() || undefined,
@@ -93,7 +94,7 @@ function TestingPage() {
       <PageHeader
         title="API testing"
         description="Build a request and inspect the result. Nothing is saved — use it to verify an endpoint before adding it to monitoring."
-        actions={<DemoTag>Simulated responses</DemoTag>}
+        {...(isDemo ? { actions: <DemoTag>Simulated responses</DemoTag> } : {})}
       />
 
       <div className="grid gap-4 lg:grid-cols-5">
@@ -149,7 +150,11 @@ function TestingPage() {
                     />
                   </div>
                 </div>
-                <p className="text-xs text-muted-foreground">The secret is used only for this simulated request and is never stored.</p>
+                <p className="text-xs text-muted-foreground">
+                  {isDemo
+                    ? "The secret is used only for this simulated request and is never stored."
+                    : "The secret is used only for this ad-hoc request and is never stored."}
+                </p>
               </TabsContent>
               {hasBody && (
                 <TabsContent value="body" className="mt-3">
@@ -179,7 +184,7 @@ function TestingPage() {
                 {run.isPending ? <X className="size-3.5 animate-spin" aria-hidden /> : <Play className="size-3.5" aria-hidden />}
                 {run.isPending ? "Running…" : "Run test"}
               </Button>
-              <span className="text-xs text-muted-foreground">No real HTTP request is sent in this demo build.</span>
+              {isDemo && <span className="text-xs text-muted-foreground">No real HTTP request is sent in this demo build.</span>}
             </div>
           </form>
         </Panel>

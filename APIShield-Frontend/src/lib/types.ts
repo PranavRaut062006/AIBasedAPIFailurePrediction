@@ -1,7 +1,7 @@
 // Shared domain types. Mirror the future FastAPI response contracts.
 
 export type HealthStatus = "healthy" | "degraded" | "failing" | "unknown";
-export type RiskLevel = "low" | "medium" | "high" | "unknown";
+export type RiskLevel = "low" | "medium" | "high" | "critical" | "unknown";
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 export type AuthType = "none" | "bearer" | "api_key" | "basic";
 export type AlertSeverity = "critical" | "warning" | "info";
@@ -76,6 +76,7 @@ export interface TestRequest {
   queryParams: KeyValue[];
   headers: KeyValue[];
   authType: AuthType;
+  secret?: string | undefined;
   body?: string | undefined;
   expectedStatus: number;
   validationRule?: string | undefined;
@@ -136,6 +137,15 @@ export interface Recommendation {
   steps: string[];
 }
 
+export interface DiagnosticFinding {
+  category: string;
+  severity: "info" | "warning" | "critical" | string;
+  certainty: "confirmed_fact" | "rule_inference" | "ml_association" | string;
+  title: string;
+  evidence: Record<string, unknown>;
+  recommendation: string;
+}
+
 export interface RootCauseAnalysis {
   id: string;
   apiId: string;
@@ -143,6 +153,10 @@ export interface RootCauseAnalysis {
   endpoint: string;
   predictionId?: string;
   currentHealth: HealthStatus;
+  overallStatus?: string;
+  timeWindow?: string;
+  summary?: string;
+  findings?: DiagnosticFinding[];
   investigatedAt: string;
   httpErrors: { code: number; count: number }[];
   latencyChangePct: number;
@@ -164,7 +178,7 @@ export interface MetricPoint {
   errorRate5xx: number;
   errorRate: number;
   timeouts: number;
-  availability: number;
+  availability: number | null;
 }
 
 export interface Alert {
@@ -192,18 +206,21 @@ export interface ExperimentRun {
   id: string;
   runId: string;
   name: string;
-  modelType: "Logistic Regression" | "Random Forest" | "XGBoost";
+  modelType: string;
   datasetVersion: string;
-  params: Record<string, string | number>;
+  params: Record<string, string | number | boolean | null>;
   startedAt: string;
   status: RunStatus;
+  isPromoted?: boolean;
+  promotionStatus?: string | null;
+  backend?: string;
   metrics: {
-    precision: number;
-    recall: number;
-    f1: number;
-    prAuc: number;
+    precision: number | null;
+    recall: number | null;
+    f1: number | null;
+    prAuc: number | null;
     leadTimeMin?: number;
-    confusion: [[number, number], [number, number]];
+    confusion?: [[number, number], [number, number]];
   } | null;
   artifacts: string[];
 }
@@ -218,8 +235,40 @@ export interface RegisteredModel {
   prAuc: number | null;
   registeredAt: string;
   status: DeploymentStatus;
+  rawStatus?: string;
+  stage?: string | null;
+  aliases?: string[];
   endpoint?: string;
   runId: string;
+}
+
+export interface ServingModelStatus {
+  modelName: string;
+  modelVersion: string | null;
+  modelType: string;
+  provenance: string;
+  isLoaded: boolean;
+  artifactExists: boolean;
+  expectedFeatures: string[];
+  candidateMetrics: Record<string, unknown> | null;
+  trainedAt: string | null;
+  healthStatus: string;
+}
+
+export interface MonitoringReportSummary {
+  apiId: string;
+  apiName: string;
+  timeRange: TimeRange;
+  totalObservations: number;
+  availability: number | null;
+  avgLatencyMs: number | null;
+  p95LatencyMs: number | null;
+  errorRate: number;
+  timeoutRate: number;
+  predictionCount: number;
+  highRiskPredictions: number;
+  openAlerts: number;
+  generatedAt: string;
 }
 
 export interface HistoryEvent {
@@ -236,8 +285,67 @@ export interface HistoryEvent {
 
 export interface Settings {
   profile: { name: string; email: string };
-  monitoring: { defaultInterval: number; defaultRange: TimeRange; compactTables: boolean };
-  notifications: { email: boolean; highRisk: boolean; failures: boolean; latency: boolean };
+  monitoring: {
+    defaultInterval: number;
+    defaultRange: TimeRange;
+    compactTables: boolean;
+    latencyWarningThresholdMs: number;
+    errorRateThresholdPercent: number;
+    availabilityTargetPercent: number;
+  };
+  notifications: {
+    email: boolean;
+    highRisk: boolean;
+    failures: boolean;
+    latency: boolean;
+    alertCooldownMinutes: number;
+    webhookUrl: string | null;
+  };
   app: { timezone: string };
-  ml: { horizonMin: number; riskThreshold: number; modelVersion: string };
+  ml: {
+    horizonMin: number;
+    riskThreshold: number;
+    modelVersion: string;
+    enableAutoDiagnostics: boolean;
+  };
+}
+
+export type ExplanationMethod = "shap" | "lime" | "heuristic";
+
+export interface PredictionExplanationResult {
+  predictionId: string;
+  apiId: string;
+  riskScore: number;
+  provenance: string;
+  requestedMethod: ExplanationMethod;
+  method: string;
+  isFallback: boolean;
+  features: FeatureContribution[];
+}
+
+export interface TrainingRunRequest {
+  datasetPath?: string | null | undefined;
+  apiId?: string | null | undefined;
+}
+
+export interface TrainingRunResult {
+  success: boolean;
+  status: string;
+  modelVersion?: string | null;
+  modelType?: string | null;
+  isPromoted?: boolean;
+  candidateMetrics?: Record<string, number | null> | null;
+  baselineMetrics?: Record<string, number | null> | null;
+  reason?: string | null;
+}
+
+export interface FairnessReport {
+  status: string;
+  isSyntheticDemonstration: boolean;
+  libraries?: Record<string, string>;
+  disclaimer: string;
+  evaluatedAt: string;
+  summary: Record<string, string | number | boolean | null>;
+  aif360Metrics?: Record<string, unknown>;
+  groups: Record<string, Record<string, unknown>>;
 }

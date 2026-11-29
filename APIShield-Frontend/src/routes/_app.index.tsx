@@ -3,11 +3,12 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { Activity, BellRing, CircleCheck, CircleX, Gauge, Search, ShieldAlert, TriangleAlert } from "lucide-react";
 import { activityQo, alertsQo, apisQo, metricsQo } from "@/lib/queries";
+import { isDemo } from "@/lib/services";
 import type { TimeRange } from "@/lib/types";
 import { ms, pct } from "@/lib/format";
 import { Input } from "@/components/ui/input";
 import { MetricChart, RangePicker } from "@/components/charts";
-import { RelTime, DemoTag, EmptyState, HealthBadge, MetricCard, Panel, PageHeader, RiskBadge  } from "@/components/shared";
+import { RelTime, DemoTag, EmptyState, ErrorState, HealthBadge, LoadingRows, MetricCard, Panel, PageHeader, RiskBadge  } from "@/components/shared";
 import { PageError, PagePending } from "@/components/layout";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
@@ -16,7 +17,6 @@ export const Route = createFileRoute("/_app/")({
     Promise.all([
       context.queryClient.ensureQueryData(apisQo()),
       context.queryClient.ensureQueryData(alertsQo()),
-      context.queryClient.ensureQueryData(activityQo()),
     ]),
   pendingComponent: PagePending,
   errorComponent: PageError,
@@ -40,19 +40,35 @@ const kindIcon = {
   alert: BellRing,
 } as const;
 
+export function countHighRiskApis(apis: { risk: string }[]): number {
+  return apis.filter((a) => a.risk === "high" || a.risk === "critical").length;
+}
+
 function Dashboard() {
   const { data: apis } = useSuspenseQuery({ ...apisQo() });
   const { data: alerts } = useSuspenseQuery({ ...alertsQo() });
-  const { data: activity } = useSuspenseQuery({ ...activityQo() });
+  const {
+    data: activity,
+    isPending: activityPending,
+    isError: activityError,
+    error: activityErr,
+    refetch: refetchActivity,
+  } = useQuery({ ...activityQo(), enabled: isDemo, retry: false });
 
   const [range, setRange] = useState<TimeRange>("24h");
-  const { data: metrics } = useQuery({ ...metricsQo("all", range), placeholderData: keepPreviousData });
+  const {
+    data: metrics,
+    isPending: metricsPending,
+    isError: metricsError,
+    error: metricsErr,
+    refetch: refetchMetrics,
+  } = useQuery({ ...metricsQo("all", range), placeholderData: keepPreviousData, retry: false });
 
   const monitored = apis.filter((a) => a.monitoring);
   const healthy = monitored.filter((a) => a.health === "healthy").length;
   const degraded = monitored.filter((a) => a.health === "degraded").length;
   const failing = monitored.filter((a) => a.health === "failing").length;
-  const highRisk = apis.filter((a) => a.risk === "high");
+  const highRiskCount = countHighRiskApis(apis);
   const latencies = monitored.map((a) => a.lastLatencyMs).filter((v): v is number => v != null);
   const avgLatency = latencies.length ? Math.round(latencies.reduce((s, v) => s + v, 0) / latencies.length) : null;
 
@@ -68,7 +84,7 @@ function Dashboard() {
       <PageHeader
         title="Dashboard"
         description="Overview of monitored endpoints, current health, predicted failure risk and recent alerts."
-        actions={<DemoTag />}
+        {...(isDemo ? { actions: <DemoTag /> } : {})}
       />
 
       <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-5">
@@ -76,7 +92,7 @@ function Dashboard() {
         <MetricCard label="Healthy" value={healthy} icon={<CircleCheck className="size-4" />} t="success" />
         <MetricCard label="Degraded" value={degraded} icon={<TriangleAlert className="size-4" />} {...(degraded ? { t: "warning" as const } : {})} />
         <MetricCard label="Failing" value={failing} icon={<CircleX className="size-4" />} {...(failing ? { t: "danger" as const } : {})} />
-        <MetricCard label="High risk" value={highRisk.length} hint="Predicted failure risk" icon={<ShieldAlert className="size-4" />} t={highRisk.length ? "warning" : "success"} />
+        <MetricCard label="High risk" value={highRiskCount} hint="Predicted failure risk" icon={<ShieldAlert className="size-4" />} t={highRiskCount ? "warning" : "success"} />
       </div>
 
       <div className="mt-6 grid gap-4 lg:grid-cols-2">
@@ -85,26 +101,42 @@ function Dashboard() {
           description={`Average and p95 latency across all monitored APIs — last ${range}.`}
           actions={<RangePicker value={range} onChange={setRange} />}
         >
-          <MetricChart
-            data={metrics ?? []}
-            range={range}
-            area
-            series={[
-              { key: "avgLatency", label: "Avg latency", color: "var(--chart-1)", unit: " ms" },
-              { key: "p95Latency", label: "p95 latency", color: "var(--chart-2)", unit: " ms" },
-            ]}
-          />
+          {metricsPending ? (
+            <LoadingRows rows={4} />
+          ) : metricsError ? (
+            <ErrorState message={(metricsErr as Error)?.message} onRetry={() => refetchMetrics()} />
+          ) : !metrics || metrics.length === 0 ? (
+            <EmptyState title="No telemetry recorded yet" description={`No checks recorded in the last ${range}.`} />
+          ) : (
+            <MetricChart
+              data={metrics}
+              range={range}
+              area
+              series={[
+                { key: "avgLatency", label: "Avg latency", color: "var(--chart-1)", unit: " ms" },
+                { key: "p95Latency", label: "p95 latency", color: "var(--chart-2)", unit: " ms" },
+              ]}
+            />
+          )}
         </Panel>
         <Panel title="Fleet error rate" description={`4xx / 5xx error rate (% of requests) across the fleet — last ${range}.`} actions={<span className="text-xs text-muted-foreground">Avg latency {ms(avgLatency)}</span>}>
-          <MetricChart
-            data={metrics ?? []}
-            range={range}
-            area
-            series={[
-              { key: "errorRate5xx", label: "5xx %", color: "var(--chart-4)", unit: "%" },
-              { key: "errorRate4xx", label: "4xx %", color: "var(--chart-3)", unit: "%" },
-            ]}
-          />
+          {metricsPending ? (
+            <LoadingRows rows={4} />
+          ) : metricsError ? (
+            <ErrorState message={(metricsErr as Error)?.message} onRetry={() => refetchMetrics()} />
+          ) : !metrics || metrics.length === 0 ? (
+            <EmptyState title="No telemetry recorded yet" description={`No checks recorded in the last ${range}.`} />
+          ) : (
+            <MetricChart
+              data={metrics}
+              range={range}
+              area
+              series={[
+                { key: "errorRate5xx", label: "5xx %", color: "var(--chart-4)", unit: "%" },
+                { key: "errorRate4xx", label: "4xx %", color: "var(--chart-3)", unit: "%" },
+              ]}
+            />
+          )}
         </Panel>
       </div>
 
@@ -134,7 +166,16 @@ function Dashboard() {
             </TableHeader>
             <TableBody>
               {filteredApis.length === 0 ? (
-                <TableRow><TableCell colSpan={6}><EmptyState title="No APIs match your search" /></TableCell></TableRow>
+                <TableRow>
+                  <TableCell colSpan={6}>
+                    <EmptyState
+                      title={apis.length === 0 ? "No APIs registered yet" : "No APIs match your search"}
+                      {...(apis.length === 0
+                        ? { description: "Add your first endpoint to start monitoring and predicting failures." }
+                        : {})}
+                    />
+                  </TableCell>
+                </TableRow>
               ) : (
                 filteredApis.map((a) => (
                   <TableRow key={a.id} className="cursor-pointer">
@@ -175,7 +216,16 @@ function Dashboard() {
             )}
           </Panel>
           <Panel title="Recent activity">
-            {activity.length === 0 ? (
+            {!isDemo ? (
+              <EmptyState
+                title="Activity feed unavailable"
+                description="Backend activity endpoint (/api/v1/activity) is not yet available."
+              />
+            ) : activityPending ? (
+              <LoadingRows rows={3} />
+            ) : activityError ? (
+              <ErrorState message={(activityErr as Error)?.message} onRetry={() => refetchActivity()} />
+            ) : !activity || activity.length === 0 ? (
               <EmptyState title="No activity yet" />
             ) : (
               <ul className="space-y-3">

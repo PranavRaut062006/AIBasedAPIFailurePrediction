@@ -1,18 +1,23 @@
-import { createFileRoute, useRouter } from "@tanstack/react-router";
+import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { Eye, EyeOff, Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { services } from "@/lib/services";
+import { qk } from "@/lib/queries";
+import { isDemo, services } from "@/lib/services";
 import { AuthShell } from "@/components/auth-shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Link } from "@tanstack/react-router";
 
 export const Route = createFileRoute("/login")({
+  validateSearch: (search: Record<string, unknown>): { redirect?: string } => {
+    const raw = search["redirect"];
+    return typeof raw === "string" && raw.startsWith("/") ? { redirect: raw } : {};
+  },
   head: () => ({
     meta: [
       { title: "Sign in — APIShield" },
@@ -34,6 +39,8 @@ type FormValues = z.infer<typeof schema>;
 
 function LoginPage() {
   const router = useRouter();
+  const queryClient = useQueryClient();
+  const { redirect } = Route.useSearch();
   const [show, setShow] = useState(false);
   const { register, handleSubmit, formState: { errors, isSubmitting }, setError } = useForm<FormValues>({
     resolver: zodResolver(schema),
@@ -43,16 +50,29 @@ function LoginPage() {
   const onSubmit = async (values: FormValues) => {
     try {
       const user = await services.auth.login(values.email, values.password);
+      queryClient.setQueryData(qk.me, user);
       toast.success(`Signed in as ${user.name}`);
-      await router.navigate({ to: "/" });
-    } catch (err: any) {
-      setError("root", { message: err?.message || "Sign-in failed. Please check your email and password." });
+      await router.navigate({ to: redirect || "/" });
+    } catch (err: unknown) {
+      const message = err instanceof Error && err.message ? err.message : "Sign-in failed. Please check your email and password.";
+      setError("root", { message });
     }
   };
 
 
   return (
-    <AuthShell title="Sign in" description="Monitor your APIs and review failure predictions." footer={<span>New to APIShield? <Link to="/signup" className="font-medium text-primary underline-offset-4 hover:underline">Create a demo account</Link></span>}>
+    <AuthShell
+      title="Sign in"
+      description="Monitor your APIs and review failure predictions."
+      footer={
+        <span>
+          New to APIShield?{" "}
+          <Link to="/signup" className="font-medium text-primary underline-offset-4 hover:underline">
+            {isDemo ? "Create a demo account" : "Create an account"}
+          </Link>
+        </span>
+      }
+    >
       <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
         <div className="space-y-1.5">
           <Label htmlFor="email">Email</Label>

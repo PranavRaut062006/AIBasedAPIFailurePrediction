@@ -1,7 +1,8 @@
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { rcasQo } from "@/lib/queries";
-import { RelTime, DemoTag, EmptyState, HealthBadge, PageHeader, Panel  } from "@/components/shared";
+import { isDemo } from "@/lib/services";
+import { RelTime, DemoTag, EmptyState, HealthBadge, PageHeader, Panel, Pill  } from "@/components/shared";
 import { PageError, PagePending } from "@/components/layout";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
@@ -29,21 +30,21 @@ function AnalysisPage() {
     <>
       <PageHeader
         title="Root-cause analysis"
-        description="Diagnostics that connect predictions, telemetry and recommended troubleshooting steps for each incident."
-        actions={<DemoTag>Simulated diagnostics</DemoTag>}
+        description="Diagnostics that connect telemetry findings and recommended troubleshooting steps for each endpoint."
+        {...(isDemo ? { actions: <DemoTag>Simulated diagnostics</DemoTag> } : {})}
       />
 
       <Panel bodyClassName="p-0">
         {rcas.length === 0 ? (
-          <EmptyState title="No analyses yet" description="Investigations are created when a failure or high-risk prediction is examined." />
+          <EmptyState title="No analyses yet" description="Add an API endpoint and run tests or monitoring checks to generate diagnostics." />
         ) : (
           <Table>
             <TableHeader>
               <TableRow>
                 <TableHead>API</TableHead>
-                <TableHead>Current health</TableHead>
-                <TableHead>Latency change</TableHead>
-                <TableHead>Error-rate change</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead>Findings</TableHead>
+                <TableHead>Summary</TableHead>
                 <TableHead>Investigated</TableHead>
               </TableRow>
             </TableHeader>
@@ -52,11 +53,21 @@ function AnalysisPage() {
                 <TableRow key={r.id}>
                   <TableCell>
                     <Link to="/analysis/$id" params={{ id: r.id }} className="text-sm font-medium hover:underline">{r.apiName}</Link>
-                    <span className="mt-0.5 block font-mono text-xs text-muted-foreground">{r.endpoint}</span>
+                    {r.endpoint && <span className="mt-0.5 block max-w-64 truncate font-mono text-xs text-muted-foreground">{r.endpoint}</span>}
                   </TableCell>
-                  <TableCell><HealthBadge status={r.currentHealth} /></TableCell>
-                  <TableCell className="font-mono text-sm text-warning">+{r.latencyChangePct}%</TableCell>
-                  <TableCell className="font-mono text-sm text-danger">+{r.errorRateChangePct}%</TableCell>
+                  <TableCell>
+                    {r.overallStatus === "insufficient_data" ? (
+                      <Pill t="neutral">Insufficient data</Pill>
+                    ) : (
+                      <HealthBadge status={r.currentHealth} />
+                    )}
+                  </TableCell>
+                  <TableCell className="font-mono text-sm">
+                    {r.findings ? `${r.findings.length} finding${r.findings.length === 1 ? "" : "s"}` : `${r.causes.length} cause${r.causes.length === 1 ? "" : "s"}`}
+                  </TableCell>
+                  <TableCell className="max-w-72 truncate text-sm text-muted-foreground">
+                    {r.summary || `+${r.latencyChangePct}% latency / +${r.errorRateChangePct}% errors`}
+                  </TableCell>
                   <TableCell className="text-sm text-muted-foreground"><RelTime at={r.investigatedAt} /></TableCell>
                 </TableRow>
               ))}

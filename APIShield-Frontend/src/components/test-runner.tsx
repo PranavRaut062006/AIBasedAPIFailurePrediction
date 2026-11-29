@@ -1,7 +1,7 @@
 import { useMutation, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { CircleX, Loader2, Play } from "lucide-react";
-import { services } from "@/lib/services";
+import { isDemo, services } from "@/lib/services";
 import { apiHistoryQo, qk } from "@/lib/queries";
 import type { ApiEndpoint, TestResult, TestRequest } from "@/lib/types";
 import { dateTime, ms } from "@/lib/format";
@@ -45,8 +45,12 @@ export function TestRunner({ api }: { api: ApiEndpoint }) {
           {run.isPending ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Play className="size-3.5" aria-hidden />}
           {run.isPending ? "Running…" : "Run test"}
         </Button>
-        <DemoTag>Simulated test</DemoTag>
-        <span className="text-xs text-muted-foreground">No real HTTP request is sent in this demo build.</span>
+        {isDemo && (
+          <>
+            <DemoTag>Simulated test</DemoTag>
+            <span className="text-xs text-muted-foreground">No real HTTP request is sent in this demo build.</span>
+          </>
+        )}
       </div>
 
       {run.isError && <Pill t="danger" icon={<CircleX className="size-3" aria-hidden />}>{(run.error as Error).message}</Pill>}

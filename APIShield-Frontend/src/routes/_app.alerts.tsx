@@ -3,8 +3,9 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { apisQo, alertsQo, qk } from "@/lib/queries";
-import { services } from "@/lib/services";
+import { isDemo, services } from "@/lib/services";
 import type { Alert } from "@/lib/types";
+import { resolveApiName } from "@/lib/format";
 import { RelTime, DemoTag, EmptyState, PageHeader, Panel, Pill, SeverityBadge  } from "@/components/shared";
 import { PageError, PagePending } from "@/components/layout";
 import { Button } from "@/components/ui/button";
@@ -44,6 +45,11 @@ function AlertsPage() {
 
   const list: Alert[] = Array.isArray(alerts) ? alerts : (alerts as any)?.items && Array.isArray((alerts as any).items) ? (alerts as any).items : [];
 
+  const apiNameById = useMemo(
+    () => new Map(apis.map((a) => [a.id, a.name])),
+    [apis],
+  );
+
   const filtered = useMemo(
     () =>
       list.filter(
@@ -69,7 +75,7 @@ function AlertsPage() {
       <PageHeader
         title="Alerts"
         description="Incidents and risk warnings raised by monitoring checks and predictions."
-        actions={<DemoTag>Simulated alerts</DemoTag>}
+        {...(isDemo ? { actions: <DemoTag>Simulated alerts</DemoTag> } : {})}
       />
 
       <div className="mb-4 flex flex-wrap gap-2">
@@ -102,7 +108,10 @@ function AlertsPage() {
 
       <Panel bodyClassName="p-0">
         {filtered.length === 0 ? (
-          <EmptyState title="No alerts match these filters" description="Everything may be healthy, or try broadening the filters." />
+          <EmptyState
+            title={list.length === 0 ? "No alerts yet" : "No alerts match these filters"}
+            description={list.length === 0 ? "All monitored endpoints are currently clear of alerts." : "Everything may be healthy, or try broadening the filters."}
+          />
         ) : (
           <Table>
             <TableHeader>
@@ -115,11 +124,14 @@ function AlertsPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filtered.map((a) => (
+              {filtered.map((a) => {
+                const resolvedApiName = resolveApiName(apiNameById, a.apiId, a.apiName);
+                const enrichedAlert = resolvedApiName === a.apiName ? a : { ...a, apiName: resolvedApiName };
+                return (
                 <TableRow key={a.id}>
                   <TableCell>
-                    <AlertDetails alert={a} />
-                    <span className="mt-0.5 block text-xs text-muted-foreground">{a.apiName} · {(a.type || "alert").replaceAll("_", " ")}</span>
+                    <AlertDetails alert={enrichedAlert} />
+                    <span className="mt-0.5 block text-xs text-muted-foreground">{resolvedApiName} · {(a.type || "alert").replaceAll("_", " ")}</span>
                   </TableCell>
                   <TableCell><SeverityBadge severity={a.severity} /></TableCell>
                   <TableCell><Pill t={a.status === "open" ? "danger" : a.status === "acknowledged" ? "warning" : "success"}>{a.status}</Pill></TableCell>
@@ -139,7 +151,8 @@ function AlertsPage() {
                     </div>
                   </TableCell>
                 </TableRow>
-              ))}
+                );
+              })}
             </TableBody>
           </Table>
         )}
@@ -176,9 +189,11 @@ function AlertDetails({ alert }: { alert: Alert }) {
           </div>
         </dl>
         <div className="flex flex-wrap gap-2">
-          <Button asChild variant="outline" size="sm">
-            <Link to="/apis/$id" params={{ id: alert.apiId }}>View API</Link>
-          </Button>
+          {alert.apiId && (
+            <Button asChild variant="outline" size="sm">
+              <Link to="/apis/$id" params={{ id: alert.apiId }}>View API</Link>
+            </Button>
+          )}
           {alert.predictionId && (
             <Button asChild variant="outline" size="sm">
               <Link to="/predictions/$id" params={{ id: alert.predictionId }}>View prediction</Link>
