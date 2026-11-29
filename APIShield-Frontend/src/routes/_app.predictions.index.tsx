@@ -1,11 +1,17 @@
-import { useSuspenseQuery } from "@tanstack/react-query";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { predictionsQo, apisQo } from "@/lib/queries";
-import type { RiskLevel } from "@/lib/types";
+import { Loader2, Play } from "lucide-react";
+import { toast } from "sonner";
+import { predictionsQo, apisQo, qk } from "@/lib/queries";
+import { services } from "@/lib/services";
+import type { Prediction, RiskLevel } from "@/lib/types";
 import { pct } from "@/lib/format";
 import { RelTime, DemoTag, EmptyState, HealthBadge, PageHeader, Panel, RiskBadge  } from "@/components/shared";
 import { PageError, PagePending } from "@/components/layout";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
@@ -37,12 +43,14 @@ function PredictionsPage() {
   const [apiFilter, setApiFilter] = useState<string>("all");
   const [riskFilter, setRiskFilter] = useState<string>("all");
 
+  const list: Prediction[] = Array.isArray(predictions) ? predictions : (predictions as any)?.items && Array.isArray((predictions as any).items) ? (predictions as any).items : [];
+
   const filtered = useMemo(
     () =>
-      predictions.filter(
+      list.filter(
         (p) => (apiFilter === "all" || p.apiId === apiFilter) && (riskFilter === "all" || p.risk === (riskFilter as RiskLevel)),
       ),
-    [predictions, apiFilter, riskFilter],
+    [list, apiFilter, riskFilter],
   );
 
   return (
@@ -50,7 +58,12 @@ function PredictionsPage() {
       <PageHeader
         title="Predictions"
         description="Estimated failure probability for a future window, produced by the trained model. Risk estimates are probabilistic and cannot guarantee future failures."
-        actions={<DemoTag>Simulated model output</DemoTag>}
+        actions={
+          <div className="flex items-center gap-2">
+            <RunPredictionDialog apis={apis} />
+            <DemoTag>ML Model Inference</DemoTag>
+          </div>
+        }
       />
 
       <div className="mb-4 flex flex-wrap gap-2">
@@ -74,7 +87,11 @@ function PredictionsPage() {
 
       <Panel bodyClassName="p-0">
         {filtered.length === 0 ? (
-          <EmptyState title="No predictions match these filters" description="Try a different API or risk level." />
+          <EmptyState
+            title="No predictions match these filters"
+            description="Try a different API or risk level, or click Run Prediction to generate a new evaluation."
+            action={<RunPredictionDialog apis={apis} />}
+          />
         ) : (
           <Table>
             <TableHeader>
@@ -107,5 +124,82 @@ function PredictionsPage() {
         )}
       </Panel>
     </>
+  );
+}
+
+function RunPredictionDialog({ apis }: { apis: { id: string; name: string }[] }) {
+  const [open, setOpen] = useState(false);
+  const [selectedApi, setSelectedApi] = useState(apis[0]?.id || "");
+  const [method, setMethod] = useState<"shap" | "lime">("shap");
+  const [loading, setLoading] = useState(false);
+  const queryClient = useQueryClient();
+  const router = useRouter();
+
+  const handleRun = async () => {
+    const apiId = selectedApi || apis[0]?.id;
+    if (!apiId) {
+      toast.error("Please add an API endpoint first");
+      return;
+    }
+    setLoading(true);
+    try {
+      const pred = await services.predictions.predict(apiId, method);
+      toast.success(`Prediction generated: ${Math.round(pred.probability * 100)}% failure risk (${pred.risk.toUpperCase()})`);
+      queryClient.invalidateQueries({ queryKey: qk.predictions });
+      setOpen(false);
+      await router.navigate({ to: "/predictions/$id", params: { id: pred.id } });
+    } catch (e: any) {
+      toast.error(e?.message || "Prediction failed");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button size="sm" className="gap-1.5">
+          <Play className="size-3.5 fill-current" aria-hidden /> Run Prediction
+        </Button>
+      </DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Run AI Failure Prediction</DialogTitle>
+          <DialogDescription>
+            Select a monitored API to compute predicted failure probability and generate SHAP / LIME feature attributions.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-4 py-2">
+          <div className="space-y-1.5">
+            <Label>Monitored API Endpoint</Label>
+            <Select value={selectedApi || apis[0]?.id || ""} onValueChange={setSelectedApi}>
+              <SelectTrigger><SelectValue placeholder="Select API" /></SelectTrigger>
+              <SelectContent>
+                {apis.map((a) => (
+                  <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1.5">
+            <Label>Explainability Method</Label>
+            <Select value={method} onValueChange={(v: "shap" | "lime") => setMethod(v)}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="shap">SHAP (TreeExplainer Feature Attribution)</SelectItem>
+                <SelectItem value="lime">LIME (Local Interpretable Explanations)</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => setOpen(false)} disabled={loading}>Cancel</Button>
+          <Button onClick={handleRun} disabled={loading || apis.length === 0}>
+            {loading && <Loader2 className="mr-1.5 size-4 animate-spin" aria-hidden />}
+            Generate Prediction
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -42,15 +42,17 @@ function AlertsPage() {
   const [statusFilter, setStatusFilter] = useState("all");
   const [apiFilter, setApiFilter] = useState("all");
 
+  const list: Alert[] = Array.isArray(alerts) ? alerts : (alerts as any)?.items && Array.isArray((alerts as any).items) ? (alerts as any).items : [];
+
   const filtered = useMemo(
     () =>
-      alerts.filter(
+      list.filter(
         (a) =>
           (sevFilter === "all" || a.severity === sevFilter) &&
           (statusFilter === "all" || a.status === statusFilter) &&
           (apiFilter === "all" || a.apiId === apiFilter),
       ),
-    [alerts, sevFilter, statusFilter, apiFilter],
+    [list, sevFilter, statusFilter, apiFilter],
   );
 
   const setStatus = useMutation({
@@ -117,7 +119,7 @@ function AlertsPage() {
                 <TableRow key={a.id}>
                   <TableCell>
                     <AlertDetails alert={a} />
-                    <span className="mt-0.5 block text-xs text-muted-foreground">{a.apiName} · {a.type.replaceAll("_", " ")}</span>
+                    <span className="mt-0.5 block text-xs text-muted-foreground">{a.apiName} · {(a.type || "alert").replaceAll("_", " ")}</span>
                   </TableCell>
                   <TableCell><SeverityBadge severity={a.severity} /></TableCell>
                   <TableCell><Pill t={a.status === "open" ? "danger" : a.status === "acknowledged" ? "warning" : "success"}>{a.status}</Pill></TableCell>
@@ -170,7 +172,7 @@ function AlertDetails({ alert }: { alert: Alert }) {
           </div>
           <div>
             <dt className="text-xs text-muted-foreground">Alert type</dt>
-            <dd className="mt-0.5">{alert.type.replaceAll("_", " ")}</dd>
+            <dd className="mt-0.5">{(alert.type || "alert").replaceAll("_", " ")}</dd>
           </div>
         </dl>
         <div className="flex flex-wrap gap-2">

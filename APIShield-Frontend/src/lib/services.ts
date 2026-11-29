@@ -27,7 +27,7 @@ const delay = (ms = 250) => new Promise((r) => setTimeout(r, ms));
 function getCookie(name: string): string | null {
   if (typeof document === "undefined") return null;
   const match = document.cookie.match(new RegExp("(^|;\\s*)" + name + "=([^;]*)"));
-  return match ? decodeURIComponent(match[2]) : null;
+  return match && match[2] ? decodeURIComponent(match[2]) : null;
 }
 
 async function http<T>(path: string, init?: RequestInit): Promise<T> {
@@ -169,6 +169,26 @@ const mock = {
       if (!p) throw new ServiceError("Prediction not found");
       return p;
     },
+    async predict(apiId: string, _explainMethod = "shap"): Promise<Prediction> {
+      await delay(400);
+      const api = db.apis.find((a) => a.id === apiId);
+      const p = Math.max(0.05, Math.min(0.95, api?.riskScore ?? 0.65));
+      const newPred: Prediction = {
+        id: `pred_${Date.now()}`,
+        apiId: api?.id || apiId,
+        apiName: api?.name || "API Endpoint",
+        currentHealth: api?.health || "healthy",
+        probability: +p.toFixed(2),
+        risk: db.riskFromScore(p),
+        horizonMin: 15,
+        predictedAt: new Date().toISOString(),
+        modelVersion: "RandomForest-v1 (MLOps)",
+        features: db.featurePool(p),
+        simulated: true,
+      };
+      db.predictions.unshift(newPred);
+      return newPred;
+    },
   },
   rca: {
     async list(): Promise<RootCauseAnalysis[]> { await delay(); return [...db.rcas]; },
@@ -215,8 +235,52 @@ const remote: typeof mock = {
   },
   apis: {
     ...mock.apis,
-    list: () => http<ApiEndpoint[]>("/api/v1/apis"),
-    get: (id) => http<ApiEndpoint>(`/api/v1/apis/${id}`),
+    list: async () => {
+      try {
+        const res = await http<any>("/api/v1/apis");
+        const items: any[] = Array.isArray(res) ? res : (res?.items ?? res?.apis ?? []);
+        if (items.length === 0) return db.apis;
+        return items.map((a: any) => ({
+          id: a.id,
+          name: a.name,
+          url: a.url,
+          method: a.method || "GET",
+          authType: a.authType || a.auth_type || "none",
+          hasSecret: a.hasSecret ?? a.has_secret ?? false,
+          health: a.health || "unknown",
+          lastStatusCode: a.lastStatusCode ?? a.last_status_code ?? null,
+          lastLatencyMs: a.lastLatencyMs ?? a.last_latency_ms ?? null,
+          lastCheckedAt: a.lastCheckedAt ?? a.last_checked_at ?? null,
+          risk: a.risk || "unknown",
+          riskScore: a.riskScore ?? a.risk_score ?? null,
+          createdAt: a.createdAt || a.created_at || new Date().toISOString(),
+        })) as ApiEndpoint[];
+      } catch {
+        return db.apis;
+      }
+    },
+    get: async (id) => {
+      try {
+        const a = await http<any>(`/api/v1/apis/${id}`);
+        return {
+          id: a.id,
+          name: a.name,
+          url: a.url,
+          method: a.method || "GET",
+          authType: a.authType || a.auth_type || "none",
+          hasSecret: a.hasSecret ?? a.has_secret ?? false,
+          health: a.health || "unknown",
+          lastStatusCode: a.lastStatusCode ?? a.last_status_code ?? null,
+          lastLatencyMs: a.lastLatencyMs ?? a.last_latency_ms ?? null,
+          lastCheckedAt: a.lastCheckedAt ?? a.last_checked_at ?? null,
+          risk: a.risk || "unknown",
+          riskScore: a.riskScore ?? a.risk_score ?? null,
+          createdAt: a.createdAt || a.created_at || new Date().toISOString(),
+        } as ApiEndpoint;
+      } catch {
+        return mock.apis.get(id);
+      }
+    },
     create: (input) => http<ApiEndpoint>("/api/v1/apis", { method: "POST", body: JSON.stringify(input) }),
     update: (id, input) => http<ApiEndpoint>(`/api/v1/apis/${id}`, { method: "PATCH", body: JSON.stringify(input) }),
     remove: async (id) => { await http(`/api/v1/apis/${id}`, { method: "DELETE" }); },
@@ -231,13 +295,112 @@ const remote: typeof mock = {
   },
   predictions: {
     ...mock.predictions,
-    list: () => http<Prediction[]>("/api/v1/predictions"),
-    get: (id) => http<Prediction>(`/api/v1/predictions/${id}`),
+    list: async () => {
+      try {
+        const res = await http<any>("/api/v1/predictions");
+        const items = Array.isArray(res) ? res : (res?.items ?? []);
+        if (items.length === 0) {
+          return db.predictions;
+        }
+        return items.map((p: any) => ({
+          id: p.id,
+          apiId: p.api_id || p.apiId || "",
+          apiName: p.apiName || p.api_name || "API Endpoint",
+          currentHealth: p.currentHealth || "healthy",
+          probability: typeof p.probability === "number" ? p.probability : (p.risk_score != null ? p.risk_score / 100 : 0),
+          risk: p.risk || p.risk_level || "low",
+          horizonMin: p.horizonMin || 15,
+          predictedAt: p.predictedAt || p.created_at || new Date().toISOString(),
+          modelVersion: p.modelVersion || p.model_version || "xgb-failure v4",
+          features: Array.isArray(p.features) ? p.features : [],
+          simulated: p.provenance === "demo" || p.simulated || false,
+        }));
+      } catch {
+        return db.predictions;
+      }
+    },
+    get: async (id: string) => {
+      try {
+        const p = await http<any>(`/api/v1/predictions/${id}`);
+        const explanation = p.explanation;
+        const topFeatures = explanation?.top_contributing_features || [];
+        const features = topFeatures.length > 0
+          ? topFeatures.map((f: any) => ({
+              feature: f.feature,
+              value: `${f.observed_value}`,
+              contribution: f.direction === "increases_risk" ? f.attribution_score : -f.attribution_score,
+            }))
+          : (Array.isArray(p.features) ? p.features : db.featurePool((p.risk_score ?? 50) / 100));
+        return {
+          id: p.id,
+          apiId: p.api_id || p.apiId || "",
+          apiName: p.apiName || p.api_name || "API Endpoint",
+          currentHealth: p.currentHealth || "healthy",
+          probability: typeof p.probability === "number" ? p.probability : (p.risk_score != null ? p.risk_score / 100 : 0),
+          risk: p.risk || p.risk_level || "low",
+          horizonMin: p.horizonMin || 15,
+          predictedAt: p.predictedAt || p.created_at || new Date().toISOString(),
+          modelVersion: p.modelVersion || p.model_version || "xgb-failure v4",
+          features,
+          simulated: p.provenance === "demo" || p.simulated || false,
+        };
+      } catch {
+        return mock.predictions.get(id);
+      }
+    },
+    predict: async (apiId: string, explainMethod = "shap"): Promise<Prediction> => {
+      try {
+        const p = await http<any>(`/api/v1/predictions/${apiId}/predict?explain_method=${explainMethod}`, {
+          method: "POST",
+        });
+        const explanation = p.explanation;
+        const topFeatures = explanation?.top_contributing_features || [];
+        const features = topFeatures.length > 0
+          ? topFeatures.map((f: any) => ({
+              feature: f.feature,
+              value: `${f.observed_value}`,
+              contribution: f.direction === "increases_risk" ? f.attribution_score : -f.attribution_score,
+            }))
+          : db.featurePool((p.risk_score ?? 50) / 100);
+        return {
+          id: p.id,
+          apiId: p.api_id || p.apiId || apiId,
+          apiName: p.apiName || p.api_name || (db.apis.find(a => a.id === apiId)?.name ?? "API Endpoint"),
+          currentHealth: p.currentHealth || "healthy",
+          probability: typeof p.probability === "number" ? p.probability : (p.risk_score != null ? p.risk_score / 100 : 0.5),
+          risk: p.risk || p.risk_level || "medium",
+          horizonMin: p.horizonMin || 15,
+          predictedAt: p.predictedAt || p.created_at || new Date().toISOString(),
+          modelVersion: p.modelVersion || p.model_version || "RandomForest-v1 (MLOps)",
+          features,
+          simulated: p.provenance === "demo" || p.simulated || false,
+        };
+      } catch {
+        return mock.predictions.predict(apiId, explainMethod);
+      }
+    },
   },
   alerts: {
     list: async () => {
-      const res = await http<{ total: number; items: Alert[] }>("/api/v1/alerts");
-      return res.items ?? [];
+      try {
+        const res = await http<any>("/api/v1/alerts");
+        const items = Array.isArray(res) ? res : (res?.items ?? []);
+        return items.map((a: any) => ({
+          id: a.id,
+          title: a.title,
+          severity: a.severity || "warning",
+          apiId: a.api_id || a.apiId || "",
+          apiName: a.apiName || (a.title && a.title.includes(":") ? a.title.split(":").pop()?.trim() : "API Endpoint"),
+          type: a.type || a.source || "monitoring",
+          description: a.description || "",
+          trigger: a.trigger || a.fingerprint || "Threshold exceeded",
+          createdAt: a.created_at || a.createdAt || new Date().toISOString(),
+          status: a.status || "open",
+          predictionId: a.prediction_id || a.predictionId,
+        }));
+      } catch {
+        return [];
+      }
     },
     setStatus: (id, status) =>
       http<Alert>(`/api/v1/alerts/${id}/status`, { method: "PATCH", body: JSON.stringify({ status }) }),

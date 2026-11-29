@@ -7,7 +7,7 @@ from pydantic.alias_generators import to_camel
 HttpMethod = Literal["GET", "POST", "PUT", "PATCH", "DELETE"]
 AuthType = Literal["none", "bearer", "api_key", "basic"]
 HealthStatus = Literal["healthy", "degraded", "failing", "unknown"]
-RiskLevel = Literal["low", "medium", "high", "unknown"]
+RiskLevel = Literal["low", "medium", "high", "critical", "unknown"]
 
 
 class BaseCamelModel(BaseModel):

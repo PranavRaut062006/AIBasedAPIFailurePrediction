@@ -51,14 +51,15 @@ export function HealthBadge({ status }: { status: HealthStatus }) {
   return <Pill t={t} icon={<Icon className="size-3" aria-hidden />}>{label}</Pill>;
 }
 
-const riskMap: Record<RiskLevel, { t: Tone; label: string }> = {
+const riskMap: Record<string, { t: Tone; label: string }> = {
   low: { t: "success", label: "Low" },
   medium: { t: "warning", label: "Medium" },
   high: { t: "danger", label: "High" },
+  critical: { t: "danger", label: "Critical" },
   unknown: { t: "neutral", label: "N/A" },
 };
 export function RiskBadge({ risk, score }: { risk: RiskLevel; score?: number | null }) {
-  const { t, label } = riskMap[risk];
+  const { t, label } = riskMap[risk] ?? { t: "neutral" as Tone, label: risk ?? "N/A" };
   return (
     <Pill t={t}>
       <span className={cn("size-1.5 rounded-full", t === "neutral" ? "bg-muted-foreground" : t === "success" ? "bg-success" : t === "warning" ? "bg-warning" : "bg-danger")} aria-hidden />

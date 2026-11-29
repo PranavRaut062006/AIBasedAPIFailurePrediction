@@ -106,7 +106,7 @@ export function generateMetrics(apiId: string | "all", range: TimeRange): Metric
   });
 }
 
-const featurePool = (score: number): FeatureContribution[] => [
+export const featurePool = (score: number): FeatureContribution[] => [
   { feature: "p95 latency increase", value: `+${Math.round(score * 140)}%`, contribution: +(score * 0.32).toFixed(3) },
   { feature: "HTTP 5xx error rate (15m)", value: `${(score * 6).toFixed(1)}%`, contribution: +(score * 0.24).toFixed(3) },
   { feature: "Recent failure frequency", value: `${Math.round(score * 9)} / 24h`, contribution: +(score * 0.15).toFixed(3) },
