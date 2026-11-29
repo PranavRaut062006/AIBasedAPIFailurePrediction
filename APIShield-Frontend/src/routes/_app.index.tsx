@@ -3,6 +3,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { Activity, BellRing, CircleCheck, CircleX, Gauge, Search, ShieldAlert, TriangleAlert } from "lucide-react";
 import { activityQo, alertsQo, apisQo, metricsQo } from "@/lib/queries";
+import { isDemo } from "@/lib/services";
 import type { TimeRange } from "@/lib/types";
 import { ms, pct } from "@/lib/format";
 import { Input } from "@/components/ui/input";
@@ -48,7 +49,7 @@ function Dashboard() {
     isError: activityError,
     error: activityErr,
     refetch: refetchActivity,
-  } = useQuery({ ...activityQo(), retry: false });
+  } = useQuery({ ...activityQo(), enabled: isDemo, retry: false });
 
   const [range, setRange] = useState<TimeRange>("24h");
   const {
@@ -79,7 +80,7 @@ function Dashboard() {
       <PageHeader
         title="Dashboard"
         description="Overview of monitored endpoints, current health, predicted failure risk and recent alerts."
-        actions={<DemoTag />}
+        {...(isDemo ? { actions: <DemoTag /> } : {})}
       />
 
       <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-5">
@@ -207,7 +208,12 @@ function Dashboard() {
             )}
           </Panel>
           <Panel title="Recent activity">
-            {activityPending ? (
+            {!isDemo ? (
+              <EmptyState
+                title="Activity feed unavailable"
+                description="Backend activity endpoint (/api/v1/activity) is not yet available."
+              />
+            ) : activityPending ? (
               <LoadingRows rows={3} />
             ) : activityError ? (
               <ErrorState message={(activityErr as Error)?.message} onRetry={() => refetchActivity()} />

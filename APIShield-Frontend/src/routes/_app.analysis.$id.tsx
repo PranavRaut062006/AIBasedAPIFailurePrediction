@@ -2,7 +2,8 @@ import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowLeft, CircleCheck, CircleX, Lightbulb } from "lucide-react";
 import { rcaQo } from "@/lib/queries";
-import { dateTime, ms } from "@/lib/format";
+import { isDemo } from "@/lib/services";
+import { dateTime } from "@/lib/format";
 import { ContributionChart } from "@/components/charts";
 import { RelTime, DemoTag, EmptyState, HealthBadge, KV, Panel, Pill  } from "@/components/shared";
 import { PageError, PagePending } from "@/components/layout";
@@ -37,58 +38,109 @@ function AnalysisDetail() {
       </Link>
       <div className="mt-3 mb-6 flex flex-wrap items-center gap-3">
         <h1 className="text-xl font-semibold tracking-tight">{r.apiName}</h1>
-        <HealthBadge status={r.currentHealth} />
-        <DemoTag>Simulated diagnostics</DemoTag>
+        {r.overallStatus === "insufficient_data" ? (
+          <Pill t="neutral">Insufficient data</Pill>
+        ) : (
+          <HealthBadge status={r.currentHealth} />
+        )}
+        {isDemo && <DemoTag>Simulated diagnostics</DemoTag>}
         <span className="text-xs text-muted-foreground">Investigated {dateTime(r.investigatedAt)} (<RelTime at={r.investigatedAt} />)</span>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-3">
-        <Panel title="Telemetry changes" className="lg:col-span-1">
-          <dl className="space-y-3">
-            <KV label="Latency change"><span className="font-mono text-warning">+{r.latencyChangePct}%</span></KV>
-            <KV label="Error-rate change"><span className="font-mono text-danger">+{r.errorRateChangePct}%</span></KV>
-          </dl>
-          <h3 className="mt-4 text-xs font-semibold uppercase tracking-wide text-muted-foreground">HTTP errors (window)</h3>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead className="h-8">Code</TableHead>
-                <TableHead className="h-8 text-right">Count</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {r.httpErrors.map((e) => (
-                <TableRow key={e.code}>
-                  <TableCell className="py-1.5 font-mono text-sm">{e.code}</TableCell>
-                  <TableCell className="py-1.5 text-right font-mono text-sm">{e.count}</TableCell>
-                </TableRow>
+      {r.summary && (
+        <Panel title="Diagnostic summary" description={r.timeWindow ? `Window: ${r.timeWindow}` : undefined} className="mb-4">
+          <p className="text-sm">{r.summary}</p>
+        </Panel>
+      )}
+
+      {r.findings && (
+        <Panel title="Diagnostic findings" description="Rule-based and verified telemetry observations. Feature attributions do not establish definitive root cause." className="mb-4">
+          {r.findings.length === 0 ? (
+            <EmptyState
+              title={r.overallStatus === "insufficient_data" ? "Insufficient telemetry evidence" : "No issues detected"}
+              description={r.overallStatus === "insufficient_data" ? "Run more tests or scheduled checks on this API to collect enough evidence for diagnostics." : "No anomalies were flagged in the inspected window."}
+            />
+          ) : (
+            <ul className="space-y-3">
+              {r.findings.map((f, idx) => (
+                <li key={`${f.category}-${idx}`} className="rounded-md border p-4">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-medium">{f.title}</span>
+                    <Pill t={f.severity === "critical" ? "danger" : f.severity === "warning" ? "warning" : "info"}>{f.severity}</Pill>
+                    <Pill t="neutral">{f.certainty.replaceAll("_", " ")}</Pill>
+                    <span className="ml-auto font-mono text-xs text-muted-foreground">{f.category}</span>
+                  </div>
+                  {Object.keys(f.evidence).length > 0 && (
+                    <dl className="mt-2 grid gap-2 rounded bg-muted/50 p-2.5 font-mono text-xs sm:grid-cols-2 lg:grid-cols-3">
+                      {Object.entries(f.evidence).map(([k, v]) => (
+                        <div key={k}><dt className="inline text-muted-foreground">{k}: </dt><dd className="inline">{String(v)}</dd></div>
+                      ))}
+                    </dl>
+                  )}
+                  {f.recommendation && (
+                    <p className="mt-2 flex items-start gap-1.5 text-xs text-muted-foreground">
+                      <Lightbulb className="mt-0.5 size-3.5 shrink-0 text-warning" aria-hidden />
+                      {f.recommendation}
+                    </p>
+                  )}
+                </li>
               ))}
-            </TableBody>
-          </Table>
+            </ul>
+          )}
         </Panel>
+      )}
 
-        <Panel title="Diagnostic evidence" description="Observations collected around the incident window." className="lg:col-span-2">
-          <ul className="space-y-2.5">
-            {r.evidence.map((e) => (
-              <li key={e} className="flex items-start gap-2 text-sm">
-                <CircleCheck className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                {e}
-              </li>
-            ))}
-          </ul>
-          <p className="mt-4 text-xs text-muted-foreground">
-            Related prediction: {r.predictionId ? <Link to="/predictions/$id" params={{ id: r.predictionId }} className="font-medium text-primary hover:underline">{r.predictionId}</Link> : "none"}.
-          </p>
+      {(r.httpErrors.length > 0 || r.evidence.length > 0) && !r.findings && (
+        <div className="grid gap-4 lg:grid-cols-3">
+          <Panel title="Telemetry changes" className="lg:col-span-1">
+            <dl className="space-y-3">
+              <KV label="Latency change"><span className="font-mono text-warning">+{r.latencyChangePct}%</span></KV>
+              <KV label="Error-rate change"><span className="font-mono text-danger">+{r.errorRateChangePct}%</span></KV>
+            </dl>
+            <h3 className="mt-4 text-xs font-semibold uppercase tracking-wide text-muted-foreground">HTTP errors (window)</h3>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="h-8">Code</TableHead>
+                  <TableHead className="h-8 text-right">Count</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {r.httpErrors.map((e) => (
+                  <TableRow key={e.code}>
+                    <TableCell className="py-1.5 font-mono text-sm">{e.code}</TableCell>
+                    <TableCell className="py-1.5 text-right font-mono text-sm">{e.count}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </Panel>
+
+          <Panel title="Diagnostic evidence" description="Observations collected around the incident window." className="lg:col-span-2">
+            <ul className="space-y-2.5">
+              {r.evidence.map((e) => (
+                <li key={e} className="flex items-start gap-2 text-sm">
+                  <CircleCheck className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                  {e}
+                </li>
+              ))}
+            </ul>
+            <p className="mt-4 text-xs text-muted-foreground">
+              Related prediction: {r.predictionId ? <Link to="/predictions/$id" params={{ id: r.predictionId }} className="font-medium text-primary hover:underline">{r.predictionId}</Link> : "none"}.
+            </p>
+          </Panel>
+        </div>
+      )}
+
+      {r.shap.length > 0 && (
+        <Panel
+          title="SHAP feature contributions"
+          description="Ranked impact of each feature on the model output. Red pushes toward failure, green pushes away. Feature importance alone does not establish the actual root cause."
+          className="mt-4"
+        >
+          <ContributionChart data={r.shap} />
         </Panel>
-      </div>
-
-      <Panel
-        title="SHAP feature contributions"
-        description="Ranked impact of each feature on the model output. Red pushes toward failure, green pushes away. Feature importance alone does not establish the actual root cause."
-        className="mt-4"
-      >
-        <ContributionChart data={r.shap} />
-      </Panel>
+      )}
 
       {r.lime && r.lime.length > 0 && (
         <Panel title="LIME feature contributions" description="Local approximation — simulated in this demo build." className="mt-4">
@@ -96,39 +148,41 @@ function AnalysisDetail() {
         </Panel>
       )}
 
-      <div className="mt-4 grid gap-4 lg:grid-cols-2">
-        <Panel title="Possible causes">
-          {r.causes.length === 0 ? (
-            <EmptyState title="No causes identified" />
-          ) : (
+      {!r.findings && (
+        <div className="mt-4 grid gap-4 lg:grid-cols-2">
+          <Panel title="Possible causes">
+            {r.causes.length === 0 ? (
+              <EmptyState title="No causes identified" />
+            ) : (
+              <ul className="space-y-3">
+                {r.causes.map((c) => (
+                  <li key={c.title} className="rounded-md border p-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-medium">{c.title}</p>
+                      <Pill t={c.likelihood === "likely" ? "warning" : "neutral"}>{c.likelihood}</Pill>
+                    </div>
+                    <p className="mt-1 text-xs text-muted-foreground">{c.evidence}</p>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Panel>
+
+          <Panel title="Recommendations" description="Practical troubleshooting steps, not guaranteed fixes.">
             <ul className="space-y-3">
-              {r.causes.map((c) => (
-                <li key={c.title} className="rounded-md border p-3">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="text-sm font-medium">{c.title}</p>
-                    <Pill t={c.likelihood === "likely" ? "warning" : "neutral"}>{c.likelihood}</Pill>
-                  </div>
-                  <p className="mt-1 text-xs text-muted-foreground">{c.evidence}</p>
+              {r.recommendations.map((rec) => (
+                <li key={rec.title} className="rounded-md border p-3">
+                  <p className="flex items-center gap-1.5 text-sm font-medium"><Lightbulb className="size-3.5 text-warning" aria-hidden /> {rec.title}</p>
+                  <p className="mt-1 text-xs text-muted-foreground">{rec.description}</p>
+                  <ol className="mt-2 list-decimal space-y-1 pl-5 text-xs">
+                    {rec.steps.map((s) => <li key={s}>{s}</li>)}
+                  </ol>
                 </li>
               ))}
             </ul>
-          )}
-        </Panel>
-
-        <Panel title="Recommendations" description="Practical troubleshooting steps, not guaranteed fixes.">
-          <ul className="space-y-3">
-            {r.recommendations.map((rec) => (
-              <li key={rec.title} className="rounded-md border p-3">
-                <p className="flex items-center gap-1.5 text-sm font-medium"><Lightbulb className="size-3.5 text-warning" aria-hidden /> {rec.title}</p>
-                <p className="mt-1 text-xs text-muted-foreground">{rec.description}</p>
-                <ol className="mt-2 list-decimal space-y-1 pl-5 text-xs">
-                  {rec.steps.map((s) => <li key={s}>{s}</li>)}
-                </ol>
-              </li>
-            ))}
-          </ul>
-        </Panel>
-      </div>
+          </Panel>
+        </div>
+      )}
 
       <div className="mt-4 flex gap-2">
         <Button asChild variant="outline" size="sm">

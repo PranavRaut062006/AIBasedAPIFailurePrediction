@@ -149,8 +149,8 @@ function SettingsPage() {
                 <Slider
                   id="threshold"
                   className="w-44"
-                  min={0.5}
-                  max={0.95}
+                  min={0}
+                  max={1}
                   step={0.05}
                   value={[draft.ml.riskThreshold]}
                   onValueChange={(vals) => set("ml", { riskThreshold: vals[0] ?? draft.ml.riskThreshold })}

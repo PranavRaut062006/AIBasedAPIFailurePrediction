@@ -7,12 +7,16 @@ import type {
   AlertStatus,
   ApiEndpoint,
   ApiEndpointInput,
+  DeploymentStatus,
   ExperimentRun,
   HistoryEvent,
   MetricPoint,
+  MonitoringReportSummary,
   Prediction,
   RegisteredModel,
   RootCauseAnalysis,
+  RunStatus,
+  ServingModelStatus,
   Settings,
   TestRequest,
   TestResult,
@@ -33,6 +37,12 @@ export class ServiceError extends Error {
 }
 
 const delay = (ms = 250) => new Promise((r) => setTimeout(r, ms));
+
+let unauthorizedHandler: (() => void) | null = null;
+
+export function setUnauthorizedHandler(handler: (() => void) | null) {
+  unauthorizedHandler = handler;
+}
 
 function getCookie(name: string): string | null {
   if (typeof document === "undefined") return null;
@@ -75,6 +85,9 @@ async function http<T>(path: string, init?: RequestInit): Promise<T> {
     const data = await res.json().catch(() => ({}));
     const message = data?.error?.message || data?.detail || `Request failed (${res.status})`;
     const code = typeof data?.error?.code === "string" ? data.error.code : undefined;
+    if (res.status === 401 && !path.startsWith("/api/v1/auth/")) {
+      unauthorizedHandler?.();
+    }
     throw new ServiceError(message, res.status, code);
   }
 
@@ -125,15 +138,31 @@ function simulateTest(req: TestRequest, apiId?: string): TestResult {
 
 const testHistory: TestResult[] = [];
 
+let demoSessionUser: User | null = {
+  id: "u_demo",
+  name: "Demo User",
+  email: "demo@apishield.dev",
+  role: "admin",
+};
+
 const mock = {
   auth: {
     async login(email: string, _password: string): Promise<User> {
       await delay(400);
-      return { id: "u_demo", name: email.split("@")[0] ?? "user", email, role: "admin" };
+      demoSessionUser = { id: "u_demo", name: email.split("@")[0] ?? "user", email, role: "admin" };
+      return demoSessionUser;
     },
     async signup(name: string, email: string, _password: string): Promise<User> {
       await delay(400);
       return { id: "u_demo", name, email, role: "admin" };
+    },
+    async me(): Promise<User | null> {
+      await delay(100);
+      return demoSessionUser;
+    },
+    async logout(): Promise<void> {
+      await delay(150);
+      demoSessionUser = null;
     },
     async requestReset(_email: string) { await delay(400); },
     async resetPassword(_password: string) { await delay(400); },
@@ -234,8 +263,53 @@ const mock = {
   },
   activity: { async list(): Promise<ActivityEvent[]> { await delay(); return db.activity.slice(0, 6); } },
   experiments: { async list(): Promise<ExperimentRun[]> { await delay(); return [...db.experiments]; } },
-  models: { async list(): Promise<RegisteredModel[]> { await delay(); return [...db.models]; } },
-  reports: { async history(): Promise<HistoryEvent[]> { await delay(); return db.buildHistory(); } },
+  models: {
+    async list(): Promise<RegisteredModel[]> { await delay(); return [...db.models]; },
+    async serving(): Promise<ServingModelStatus> {
+      await delay();
+      return {
+        modelName: "apishield-failure-predictor",
+        modelVersion: "v4",
+        modelType: "XGBoost",
+        provenance: "demo",
+        isLoaded: true,
+        artifactExists: true,
+        expectedFeatures: [],
+        candidateMetrics: null,
+        trainedAt: null,
+        healthStatus: "healthy",
+      };
+    },
+  },
+  reports: {
+    async history(): Promise<HistoryEvent[]> { await delay(); return db.buildHistory(); },
+    async summary(apiId: string, range: TimeRange): Promise<MonitoringReportSummary> {
+      await delay();
+      const api = db.apis.find((a) => a.id === apiId);
+      return {
+        apiId,
+        apiName: api?.name ?? "API Endpoint",
+        timeRange: range,
+        totalObservations: 100,
+        availability: 99.5,
+        avgLatencyMs: api?.lastLatencyMs ?? 150,
+        p95LatencyMs: 320,
+        errorRate: 0.5,
+        timeoutRate: 0,
+        predictionCount: 1,
+        highRiskPredictions: 0,
+        openAlerts: 0,
+        generatedAt: new Date().toISOString(),
+      };
+    },
+    async exportCsv(apiId: string): Promise<{ blob: Blob; filename: string }> {
+      await delay(200);
+      return {
+        blob: new Blob(["tested_at,status_code,latency_ms\n"], { type: "text/csv" }),
+        filename: `apishield_telemetry_${apiId}.csv`,
+      };
+    },
+  },
   settings: {
     async get(): Promise<Settings> { await delay(); return structuredClone(settingsState); },
     async save(s: Settings): Promise<Settings> { await delay(400); settingsState = structuredClone(s); return s; },
@@ -344,6 +418,86 @@ function notIntegrated(feature: string): never {
   );
 }
 
+function mapDiagnosticReport(r: any, apiUrl?: string): RootCauseAnalysis {
+  const findings = Array.isArray(r.findings)
+    ? r.findings.map((f: any) => ({
+        category: String(f.category ?? "general"),
+        severity: String(f.severity ?? "info"),
+        certainty: String(f.certainty ?? "rule_inference"),
+        title: String(f.title ?? "Diagnostic finding"),
+        evidence: typeof f.evidence === "object" && f.evidence !== null ? f.evidence : {},
+        recommendation: String(f.recommendation ?? ""),
+      }))
+    : [];
+
+  const overall = String(r.overall_status ?? r.overallStatus ?? "unknown");
+  const currentHealth: RootCauseAnalysis["currentHealth"] =
+    overall === "healthy" || overall === "degraded" || overall === "failing" ? overall : "unknown";
+
+  return {
+    id: String(r.api_id ?? r.apiId ?? ""),
+    apiId: String(r.api_id ?? r.apiId ?? ""),
+    apiName: String(r.api_name ?? r.apiName ?? "API Endpoint"),
+    endpoint: apiUrl ?? "",
+    currentHealth,
+    overallStatus: overall,
+    timeWindow: String(r.time_window ?? r.timeWindow ?? "24h"),
+    summary: String(r.summary ?? ""),
+    findings,
+    investigatedAt: String(r.generated_at ?? r.generatedAt ?? new Date().toISOString()),
+    httpErrors: [],
+    latencyChangePct: 0,
+    errorRateChangePct: 0,
+    evidence: findings.map((f: any) => `${f.title} (${f.certainty})`),
+    shap: [],
+    causes: findings.map((f: any) => ({
+      title: f.title,
+      evidence: Object.entries(f.evidence)
+        .map(([k, v]) => `${k}: ${String(v)}`)
+        .join(", "),
+      likelihood: f.severity === "critical" || f.certainty === "confirmed_fact" ? "likely" : "possible",
+    })),
+    recommendations: findings
+      .filter((f: any) => Boolean(f.recommendation))
+      .map((f: any) => ({
+        title: f.title,
+        description: f.recommendation,
+        steps: [],
+      })),
+    simulated: false,
+  };
+}
+
+function mapRunStatus(raw: unknown): RunStatus {
+  const s = String(raw ?? "").toUpperCase();
+  if (s === "RUNNING") return "running";
+  if (s === "FAILED" || s === "KILLED") return "failed";
+  return "completed";
+}
+
+function mapDeploymentStatus(v: any): DeploymentStatus {
+  const stage = String(v.stage ?? "").toLowerCase();
+  const aliases = Array.isArray(v.aliases) ? v.aliases.map((a: unknown) => String(a).toLowerCase()) : [];
+  const status = String(v.status ?? "").toUpperCase();
+  if (stage === "production" || aliases.includes("production") || aliases.includes("champion")) {
+    return "production";
+  }
+  if (stage === "staging" || aliases.includes("staging") || aliases.includes("challenger")) {
+    return "staging";
+  }
+  if (status === "FAILED_REGISTRATION" || status === "FAILED") {
+    return "failed";
+  }
+  if (status === "READY") {
+    return "registered";
+  }
+  return "not_deployed";
+}
+
+function numOrNull(val: unknown): number | null {
+  return typeof val === "number" && Number.isFinite(val) ? val : null;
+}
+
 // HTTP implementation for the FastAPI backend. Never falls back to mock data.
 const remote: typeof mock = {
   auth: {
@@ -351,6 +505,19 @@ const remote: typeof mock = {
       http<User>("/api/v1/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }),
     signup: (name, email, password) =>
       http<User>("/api/v1/auth/register", { method: "POST", body: JSON.stringify({ name, email, password }) }),
+    me: async () => {
+      try {
+        return await http<User>("/api/v1/auth/me");
+      } catch (err) {
+        if (err instanceof ServiceError && err.status === 401) {
+          return null;
+        }
+        throw err;
+      }
+    },
+    logout: async () => {
+      await http("/api/v1/auth/logout", { method: "POST" });
+    },
     requestReset: async () => {},
     resetPassword: async () => {},
   },
@@ -464,11 +631,42 @@ const remote: typeof mock = {
     },
   },
   rca: {
-    list: async () => notIntegrated("Root-cause analysis"),
-    get: async () => notIntegrated("Root-cause analysis"),
+    list: async () => {
+      const apis = await remote.apis.list();
+      if (apis.length === 0) return [];
+      const reports = await Promise.all(
+        apis.map(async (api) => {
+          const r = await http<any>(`/api/v1/diagnostics/${encodeURIComponent(api.id)}`);
+          return mapDiagnosticReport(r, api.url);
+        }),
+      );
+      return reports;
+    },
+    get: async (id: string) => {
+      const r = await http<any>(`/api/v1/diagnostics/${encodeURIComponent(id)}`);
+      return mapDiagnosticReport(r);
+    },
   },
   monitoring: {
-    metrics: async () => notIntegrated("Fleet monitoring metrics"),
+    metrics: async (apiId: string | "all", range: TimeRange): Promise<MetricPoint[]> => {
+      const params = new URLSearchParams({ range });
+      if (apiId && apiId !== "all") {
+        params.set("apiId", apiId);
+      }
+      const res = await http<any[]>(`/api/v1/monitoring/metrics?${params.toString()}`);
+      const items = Array.isArray(res) ? res : [];
+      return items.map((m) => ({
+        t: String(m.t),
+        avgLatency: Number(m.avgLatency ?? m.avg_latency ?? 0),
+        p95Latency: Number(m.p95Latency ?? m.p95_latency ?? 0),
+        requests: Number(m.requests ?? 0),
+        errorRate4xx: Number(m.errorRate4xx ?? m.error_rate4xx ?? 0),
+        errorRate5xx: Number(m.errorRate5xx ?? m.error_rate5xx ?? 0),
+        errorRate: Number(m.errorRate ?? m.error_rate ?? 0),
+        timeouts: Number(m.timeouts ?? 0),
+        availability: m.availability == null ? null : Number(m.availability),
+      }));
+    },
   },
   alerts: {
     list: async () => {
@@ -495,13 +693,129 @@ const remote: typeof mock = {
     list: async () => notIntegrated("Recent activity"),
   },
   experiments: {
-    list: async () => notIntegrated("ML experiments"),
+    list: async (): Promise<ExperimentRun[]> => {
+      const res = await http<any>("/api/v1/ml/experiments");
+      const items: any[] = Array.isArray(res) ? res : (res?.items ?? []);
+      return items.map((r) => {
+        const m = r.metrics && typeof r.metrics === "object" ? r.metrics : null;
+        const hasMetrics = m && Object.keys(m).length > 0;
+        return {
+          id: String(r.run_id ?? r.runId ?? ""),
+          runId: String(r.run_id ?? r.runId ?? ""),
+          name: String(r.experiment_name ?? r.experimentName ?? "APIShield"),
+          modelType: String(r.model_type ?? r.modelType ?? r.model_version ?? "Unknown"),
+          datasetVersion: String(r.params?.dataset_version ?? r.params?.dataset_path ?? "—"),
+          params: r.params && typeof r.params === "object" ? r.params : {},
+          startedAt: String(r.timestamp ?? new Date().toISOString()),
+          status: mapRunStatus(r.status),
+          isPromoted: Boolean(r.is_promoted ?? r.isPromoted ?? false),
+          promotionStatus: r.promotion_status ?? r.promotionStatus ?? null,
+          backend: String(r.backend ?? "mlflow_native"),
+          metrics: hasMetrics
+            ? {
+                precision: numOrNull(m.precision),
+                recall: numOrNull(m.recall),
+                f1: numOrNull(m.f1 ?? m.f1_score),
+                prAuc: numOrNull(m.pr_auc ?? m.prAuc),
+              }
+            : null,
+          artifacts: r.artifact_uri ? [String(r.artifact_uri)] : [],
+        };
+      });
+    },
   },
   models: {
-    list: async () => notIntegrated("Model registry"),
+    list: async (): Promise<RegisteredModel[]> => {
+      const res = await http<any>("/api/v1/ml/models");
+      const items: any[] = Array.isArray(res) ? res : (res?.items ?? []);
+      return items.map((v) => {
+        const m = v.metrics && typeof v.metrics === "object" ? v.metrics : {};
+        return {
+          id: `${v.model_name ?? v.modelName ?? "model"}-v${v.version ?? "1"}`,
+          name: String(v.model_name ?? v.modelName ?? "apishield-model"),
+          version: String(v.version ?? "1"),
+          modelType: String(m.model_type ?? v.model_type ?? "Registered Model"),
+          datasetVersion: String(m.dataset_version ?? "—"),
+          f1: numOrNull(m.f1 ?? m.f1_score),
+          prAuc: numOrNull(m.pr_auc ?? m.prAuc),
+          registeredAt: String(v.created_at ?? v.createdAt ?? new Date().toISOString()),
+          status: mapDeploymentStatus(v),
+          rawStatus: String(v.status ?? "READY"),
+          stage: v.stage ?? null,
+          aliases: Array.isArray(v.aliases) ? v.aliases.map(String) : [],
+          runId: String(v.run_id ?? v.runId ?? "—"),
+        };
+      });
+    },
+    serving: async (): Promise<ServingModelStatus> => {
+      const s = await http<any>("/api/v1/ml/models/serving");
+      return {
+        modelName: String(s.model_name ?? s.modelName ?? ""),
+        modelVersion: s.model_version ?? s.modelVersion ?? null,
+        modelType: String(s.model_type ?? s.modelType ?? "Unknown"),
+        provenance: String(s.provenance ?? "rules_baseline"),
+        isLoaded: Boolean(s.is_loaded ?? s.isLoaded ?? false),
+        artifactExists: Boolean(s.artifact_exists ?? s.artifactExists ?? false),
+        expectedFeatures: Array.isArray(s.expected_features ?? s.expectedFeatures)
+          ? (s.expected_features ?? s.expectedFeatures).map(String)
+          : [],
+        candidateMetrics: s.candidate_metrics ?? s.candidateMetrics ?? null,
+        trainedAt: s.trained_at ?? s.trainedAt ?? null,
+        healthStatus: String(s.health_status ?? s.healthStatus ?? "unknown"),
+      };
+    },
   },
   reports: {
     history: async () => notIntegrated("Reports history"),
+    summary: async (apiId: string, range: TimeRange): Promise<MonitoringReportSummary> => {
+      const params = new URLSearchParams({ apiId, range });
+      const s = await http<any>(`/api/v1/reports/summary?${params.toString()}`);
+      return {
+        apiId: String(s.api_id ?? s.apiId ?? apiId),
+        apiName: String(s.api_name ?? s.apiName ?? "API Endpoint"),
+        timeRange: (s.time_range ?? s.timeRange ?? range) as TimeRange,
+        totalObservations: Number(s.total_observations ?? s.totalObservations ?? 0),
+        availability: numOrNull(s.availability),
+        avgLatencyMs: numOrNull(s.avg_latency_ms ?? s.avgLatencyMs),
+        p95LatencyMs: numOrNull(s.p95_latency_ms ?? s.p95LatencyMs),
+        errorRate: Number(s.error_rate ?? s.errorRate ?? 0),
+        timeoutRate: Number(s.timeout_rate ?? s.timeoutRate ?? 0),
+        predictionCount: Number(s.prediction_count ?? s.predictionCount ?? 0),
+        highRiskPredictions: Number(s.high_risk_predictions ?? s.highRiskPredictions ?? 0),
+        openAlerts: Number(s.open_alerts ?? s.openAlerts ?? 0),
+        generatedAt: String(s.generated_at ?? s.generatedAt ?? new Date().toISOString()),
+      };
+    },
+    exportCsv: async (apiId: string, limit = 1000): Promise<{ blob: Blob; filename: string }> => {
+      const params = new URLSearchParams({ apiId, limit: String(limit) });
+      let res: Response;
+      try {
+        res = await fetch(`${config.apiBaseUrl}/api/v1/reports/export-csv?${params.toString()}`, {
+          method: "GET",
+          credentials: "include",
+        });
+      } catch (err) {
+        const message =
+          err instanceof Error && err.message
+            ? `Network error: ${err.message}`
+            : "Unable to connect to the backend server.";
+        throw new ServiceError(message, undefined, "NETWORK_ERROR");
+      }
+
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        const message = data?.error?.message || data?.detail || `Export failed (${res.status})`;
+        const code = typeof data?.error?.code === "string" ? data.error.code : undefined;
+        if (res.status === 401) unauthorizedHandler?.();
+        throw new ServiceError(message, res.status, code);
+      }
+
+      const disposition = res.headers.get("Content-Disposition") ?? "";
+      const match = disposition.match(/filename=([^;]+)/i);
+      const filename = match?.[1]?.replace(/["']/g, "").trim() || `apishield_telemetry_${apiId}.csv`;
+      const blob = await res.blob();
+      return { blob, filename };
+    },
   },
   settings: {
     get: async () => {
@@ -510,7 +824,7 @@ const remote: typeof mock = {
         ...settingsState,
         ml: {
           ...settingsState.ml,
-          riskThreshold: (backend?.riskAlertThreshold ?? backend?.risk_alert_threshold ?? 70) / 100,
+          riskThreshold: toFrontendRiskThreshold(backend?.riskAlertThreshold ?? backend?.risk_alert_threshold),
         },
       };
     },
@@ -518,7 +832,7 @@ const remote: typeof mock = {
       await http("/api/v1/settings", {
         method: "PUT",
         body: JSON.stringify({
-          risk_alert_threshold: (s.ml?.riskThreshold ?? 0.7) * 100,
+          risk_alert_threshold: toBackendRiskThreshold(s.ml?.riskThreshold),
         }),
       });
       settingsState = structuredClone(s);

@@ -2,6 +2,7 @@ import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { FlaskConical } from "lucide-react";
 import { experimentsQo } from "@/lib/queries";
+import { isDemo } from "@/lib/services";
 import type { RunStatus } from "@/lib/types";
 import { dateTime, pct } from "@/lib/format";
 import { DemoTag, EmptyState, PageHeader, Panel, Pill, type Tone } from "@/components/shared";
@@ -48,44 +49,50 @@ function ExperimentsPage() {
       <PageHeader
         title="Experiments"
         description="Training runs evaluated on labelled telemetry. Higher PR-AUC matters most because failures are rare compared with healthy checks."
-        actions={<DemoTag>Simulated runs</DemoTag>}
+        {...(isDemo ? { actions: <DemoTag>Simulated runs</DemoTag> } : {})}
       />
 
       <Panel bodyClassName="p-0">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Run</TableHead>
-              <TableHead>Model</TableHead>
-              <TableHead>Dataset</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead className="text-right">Precision</TableHead>
-              <TableHead className="text-right">Recall</TableHead>
-              <TableHead className="text-right">F1</TableHead>
-              <TableHead className="text-right">PR-AUC</TableHead>
-              <TableHead className="text-right">Started</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {runs.map((r) => (
-              <TableRow key={r.id} className={r.id === best?.id ? "bg-info-soft/40" : undefined}>
-                <TableCell>
-                  <div className="text-sm font-medium">{r.name}</div>
-                  <div className="font-mono text-xs text-muted-foreground">{r.runId}</div>
-                </TableCell>
-                <TableCell className="text-sm">{r.modelType}</TableCell>
-                <TableCell className="font-mono text-xs text-muted-foreground">{r.datasetVersion}</TableCell>
-                <TableCell><RunStatusBadge status={r.status} /></TableCell>
-                <TableCell className="text-right font-mono text-sm tabular-nums">{r.metrics ? pct(r.metrics.precision) : "—"}</TableCell>
-                <TableCell className="text-right font-mono text-sm tabular-nums">{r.metrics ? pct(r.metrics.recall) : "—"}</TableCell>
-                <TableCell className="text-right font-mono text-sm tabular-nums">{r.metrics ? pct(r.metrics.f1) : "—"}</TableCell>
-                <TableCell className="text-right font-mono text-sm tabular-nums">{r.metrics ? pct(r.metrics.prAuc) : "—"}</TableCell>
-                <TableCell className="text-right text-sm text-muted-foreground">{dateTime(r.startedAt)}</TableCell>
+        {runs.length === 0 ? (
+          <EmptyState title="No experiments yet" description="No MLflow training runs have been logged yet." icon={<FlaskConical className="size-6" />} />
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Run</TableHead>
+                <TableHead>Model</TableHead>
+                <TableHead>Dataset</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead className="text-right">Precision</TableHead>
+                <TableHead className="text-right">Recall</TableHead>
+                <TableHead className="text-right">F1</TableHead>
+                <TableHead className="text-right">PR-AUC</TableHead>
+                <TableHead className="text-right">Started</TableHead>
               </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-        {runs.length === 0 && <EmptyState title="No experiments yet" icon={<FlaskConical className="size-6" />} />}
+            </TableHeader>
+            <TableBody>
+              {runs.map((r) => (
+                <TableRow key={r.id} className={r.id === best?.id ? "bg-info-soft/40" : undefined}>
+                  <TableCell>
+                    <div className="flex flex-wrap items-center gap-1.5 text-sm font-medium">
+                      {r.name}
+                      {r.isPromoted && <Pill t="success">Promoted</Pill>}
+                    </div>
+                    <div className="font-mono text-xs text-muted-foreground">{r.runId}</div>
+                  </TableCell>
+                  <TableCell className="text-sm">{r.modelType}</TableCell>
+                  <TableCell className="font-mono text-xs text-muted-foreground">{r.datasetVersion}</TableCell>
+                  <TableCell><RunStatusBadge status={r.status} /></TableCell>
+                  <TableCell className="text-right font-mono text-sm tabular-nums">{pct(r.metrics?.precision)}</TableCell>
+                  <TableCell className="text-right font-mono text-sm tabular-nums">{pct(r.metrics?.recall)}</TableCell>
+                  <TableCell className="text-right font-mono text-sm tabular-nums">{pct(r.metrics?.f1)}</TableCell>
+                  <TableCell className="text-right font-mono text-sm tabular-nums">{pct(r.metrics?.prAuc)}</TableCell>
+                  <TableCell className="text-right text-sm text-muted-foreground">{dateTime(r.startedAt)}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
       </Panel>
 
       {best && (

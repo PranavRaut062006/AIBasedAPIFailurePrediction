@@ -125,14 +125,10 @@ describe("services remote vs demo mode (no silent mock fallbacks)", () => {
     expect(apis.length).toBeGreaterThan(0);
   });
 
-  it("Scenario 7: unintegrated modules fail explicitly in remote mode instead of inheriting mock", async () => {
+  it("Scenario 7: remaining unintegrated modules fail explicitly in remote mode instead of inheriting mock", async () => {
     const { services } = await loadServices("false");
 
-    await expect(services.monitoring.metrics("all", "24h")).rejects.toMatchObject({ code: "NOT_INTEGRATED" });
-    await expect(services.rca.list()).rejects.toMatchObject({ code: "NOT_INTEGRATED" });
     await expect(services.activity.list()).rejects.toMatchObject({ code: "NOT_INTEGRATED" });
-    await expect(services.experiments.list()).rejects.toMatchObject({ code: "NOT_INTEGRATED" });
-    await expect(services.models.list()).rejects.toMatchObject({ code: "NOT_INTEGRATED" });
     await expect(services.reports.history()).rejects.toMatchObject({ code: "NOT_INTEGRATED" });
   });
 

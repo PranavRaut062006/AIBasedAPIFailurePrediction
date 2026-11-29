@@ -1,10 +1,11 @@
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { Boxes } from "lucide-react";
-import { modelsQo } from "@/lib/queries";
+import { modelServingQo, modelsQo } from "@/lib/queries";
+import { isDemo } from "@/lib/services";
 import type { DeploymentStatus } from "@/lib/types";
 import { dateTime, pct } from "@/lib/format";
-import { DemoTag, EmptyState, PageHeader, Panel, Pill, type Tone } from "@/components/shared";
+import { DemoTag, EmptyState, KV, PageHeader, Panel, Pill, type Tone } from "@/components/shared";
 import { PageError, PagePending } from "@/components/layout";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
@@ -40,6 +41,7 @@ function DeploymentBadge({ status }: { status: DeploymentStatus }) {
 
 function ModelsPage() {
   const { data: models } = useSuspenseQuery({ ...modelsQo() });
+  const { data: serving } = useQuery({ ...modelServingQo(), retry: false });
   const live = models.filter((m) => m.status === "production");
 
   return (
@@ -47,48 +49,64 @@ function ModelsPage() {
       <PageHeader
         title="Models"
         description="Model registry: each version is evaluated on the same labelled telemetry before deployment."
-        actions={<DemoTag>Simulated registry</DemoTag>}
+        {...(isDemo ? { actions: <DemoTag>Simulated registry</DemoTag> } : {})}
       />
 
+      {serving && (
+        <Panel title="Active serving model" className="mb-4">
+          <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <KV label="Model">{serving.modelName} {serving.modelVersion ? `v${serving.modelVersion}` : ""}</KV>
+            <KV label="Type">{serving.modelType}</KV>
+            <KV label="Provenance"><Pill t={serving.provenance === "trained_model" ? "success" : "warning"}>{serving.provenance}</Pill></KV>
+            <KV label="Health">{serving.healthStatus}</KV>
+          </dl>
+        </Panel>
+      )}
+
       <Panel bodyClassName="p-0">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Model</TableHead>
-              <TableHead>Type</TableHead>
-              <TableHead>Dataset</TableHead>
-              <TableHead className="text-right">F1</TableHead>
-              <TableHead className="text-right">PR-AUC</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead>Serving endpoint</TableHead>
-              <TableHead className="text-right">Registered</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {models.map((m) => (
-              <TableRow key={m.id}>
-                <TableCell>
-                  <div className="text-sm font-medium">{m.name} {m.version}</div>
-                  <div className="font-mono text-xs text-muted-foreground">run {m.runId}</div>
-                </TableCell>
-                <TableCell className="text-sm">{m.modelType}</TableCell>
-                <TableCell className="font-mono text-xs text-muted-foreground">{m.datasetVersion}</TableCell>
-                <TableCell className="text-right font-mono text-sm tabular-nums">{pct(m.f1)}</TableCell>
-                <TableCell className="text-right font-mono text-sm tabular-nums">{pct(m.prAuc)}</TableCell>
-                <TableCell><DeploymentBadge status={m.status} /></TableCell>
-                <TableCell className="font-mono text-xs text-muted-foreground">{m.endpoint ?? "—"}</TableCell>
-                <TableCell className="text-right text-sm text-muted-foreground">{dateTime(m.registeredAt)}</TableCell>
+        {models.length === 0 ? (
+          <EmptyState title="No registered models" description="No model versions are currently registered in MLflow." icon={<Boxes className="size-6" />} />
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Model</TableHead>
+                <TableHead>Type</TableHead>
+                <TableHead>Dataset</TableHead>
+                <TableHead className="text-right">F1</TableHead>
+                <TableHead className="text-right">PR-AUC</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead>Serving endpoint</TableHead>
+                <TableHead className="text-right">Registered</TableHead>
               </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-        {models.length === 0 && <EmptyState title="No registered models" icon={<Boxes className="size-6" />} />}
+            </TableHeader>
+            <TableBody>
+              {models.map((m) => (
+                <TableRow key={m.id}>
+                  <TableCell>
+                    <div className="text-sm font-medium">{m.name} v{m.version}</div>
+                    <div className="font-mono text-xs text-muted-foreground">run {m.runId}</div>
+                  </TableCell>
+                  <TableCell className="text-sm">{m.modelType}</TableCell>
+                  <TableCell className="font-mono text-xs text-muted-foreground">{m.datasetVersion}</TableCell>
+                  <TableCell className="text-right font-mono text-sm tabular-nums">{pct(m.f1)}</TableCell>
+                  <TableCell className="text-right font-mono text-sm tabular-nums">{pct(m.prAuc)}</TableCell>
+                  <TableCell><DeploymentBadge status={m.status} /></TableCell>
+                  <TableCell className="font-mono text-xs text-muted-foreground">{m.endpoint ?? (m.aliases?.length ? m.aliases.join(", ") : "—")}</TableCell>
+                  <TableCell className="text-right text-sm text-muted-foreground">{dateTime(m.registeredAt)}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
       </Panel>
 
       <p className="mt-3 text-xs text-muted-foreground">
-        {live.length > 0
-          ? `${live.map((m) => `${m.name} ${m.version}`).join(" and ")} currently serve live predictions.`
-          : "No model is currently serving live predictions."}
+        {serving?.isLoaded
+          ? `${serving.modelName} ${serving.modelVersion ? `v${serving.modelVersion}` : ""} (${serving.provenance}) is actively loaded for live predictions.`
+          : live.length > 0
+            ? `${live.map((m) => `${m.name} v${m.version}`).join(" and ")} marked as production.`
+            : "No trained model is currently loaded; predictions use the configured baseline."}
       </p>
     </>
   );

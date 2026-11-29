@@ -1,0 +1,87 @@
+name: Frontend CI
+
+on:
+  push:
+    branches:
+      - main
+      - master
+      - frontend-updates
+    paths:
+      - "APIShield-Frontend/**"
+      - ".github/workflows/frontend-ci.yml"
+  pull_request:
+    branches:
+      - main
+      - master
+      - frontend-updates
+    paths:
+      - "APIShield-Frontend/**"
+      - ".github/workflows/frontend-ci.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: frontend-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend-checks:
+    name: Typecheck, Test, Lint & Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: APIShield-Frontend
+    env:
+      VITE_API_BASE_URL: http://localhost:8000
+      VITE_USE_MOCK_DATA: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: APIShield-Frontend/package-lock.json
+
+      - name: Install dependencies (without mutating out-of-sync lockfile)
+        run: npm install --no-package-lock
+
+      - name: Run TypeScript typecheck
+        run: npx tsc --noEmit
+
+      - name: Run unit and component tests
+        run: npm test
+
+      - name: Run ESLint on Phase 1 & Phase 2 modules
+        run: >
+          npx eslint
+          src/lib/services.ts
+          src/lib/types.ts
+          src/lib/queries.ts
+          src/router.tsx
+          src/routes/_app.tsx
+          src/components/layout.tsx
+          src/components/api-form.tsx
+          src/routes/login.tsx
+          src/routes/signup.tsx
+          src/routes/_app.monitoring.tsx
+          src/routes/_app.analysis.index.tsx
+          'src/routes/_app.analysis.$id.tsx'
+          src/routes/_app.experiments.tsx
+          src/routes/_app.models.tsx
+          src/routes/_app.reports.tsx
+          src/routes/_app.settings.tsx
+          src/routes/_app.index.tsx
+          --rule "prettier/prettier: off"
+          --rule "@typescript-eslint/no-explicit-any: off"
+
+      - name: Run repository-wide ESLint (informational)
+        continue-on-error: true
+        run: npm run lint
+
+      - name: Build production bundle
+        run: npm run build

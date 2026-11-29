@@ -1,26 +1,32 @@
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { Download } from "lucide-react";
-import { historyQo } from "@/lib/queries";
-import type { HistoryEvent } from "@/lib/types";
+import { toast } from "sonner";
+import { apisQo, historyQo, reportSummaryQo } from "@/lib/queries";
+import { isDemo, services } from "@/lib/services";
+import type { HistoryEvent, TimeRange } from "@/lib/types";
 import { dateTime, downloadCsv, ms, pct } from "@/lib/format";
-import { RelTime, DemoTag, EmptyState, PageHeader, Panel, Pill  } from "@/components/shared";
+import { RangePicker } from "@/components/charts";
+import { RelTime, DemoTag, EmptyState, ErrorState, LoadingRows, MetricCard, PageHeader, Panel, Pill  } from "@/components/shared";
 import { PageError, PagePending } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 export const Route = createFileRoute("/_app/reports")({
-  loader: ({ context }) => context.queryClient.ensureQueryData(historyQo()),
+  loader: ({ context }) =>
+    isDemo
+      ? context.queryClient.ensureQueryData(historyQo())
+      : context.queryClient.ensureQueryData(apisQo()),
   pendingComponent: PagePending,
   errorComponent: PageError,
   head: () => ({
     meta: [
       { title: "Reports — APIShield" },
-      { name: "description", content: "Combined history of tests, failures, predictions, alerts and model events, exportable as CSV." },
+      { name: "description", content: "Monitoring summary reports and sanitized CSV telemetry exports." },
       { property: "og:title", content: "Reports — APIShield" },
-      { property: "og:description", content: "Combined history of tests, failures, predictions, alerts and model events, exportable as CSV." },
+      { property: "og:description", content: "Monitoring summary reports and sanitized CSV telemetry exports." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
     ],
@@ -45,6 +51,99 @@ const categoryTone: Record<HistoryEvent["category"], Parameters<typeof Pill>[0][
 };
 
 function ReportsPage() {
+  return isDemo ? <DemoReportsPage /> : <RemoteReportsPage />;
+}
+
+function RemoteReportsPage() {
+  const { data: apis } = useSuspenseQuery({ ...apisQo() });
+  const [selectedApiId, setSelectedApiId] = useState<string>(() => apis[0]?.id ?? "");
+  const [range, setRange] = useState<TimeRange>("24h");
+  const [exporting, setExporting] = useState(false);
+
+  const activeApiId = apis.some((a) => a.id === selectedApiId) ? selectedApiId : (apis[0]?.id ?? "");
+  const { data: summary, isPending, isError, error, refetch } = useQuery({
+    ...reportSummaryQo(activeApiId, range),
+    enabled: Boolean(activeApiId),
+    retry: false,
+  });
+
+  const handleExportCsv = async () => {
+    if (!activeApiId || exporting) return;
+    setExporting(true);
+    try {
+      const { blob, filename } = await services.reports.exportCsv(activeApiId);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast.success(`Exported ${filename}`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to export CSV");
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  return (
+    <>
+      <PageHeader
+        title="Reports"
+        description="Monitoring and health summary reports per API, with sanitized telemetry CSV export."
+        actions={
+          <Button variant="outline" size="sm" onClick={handleExportCsv} disabled={!activeApiId || exporting}>
+            <Download className="size-4" aria-hidden /> {exporting ? "Exporting…" : "Export CSV"}
+          </Button>
+        }
+      />
+
+      {apis.length === 0 ? (
+        <Panel>
+          <EmptyState title="No APIs to report on" description="Add an API endpoint first to view monitoring summaries and export telemetry." />
+        </Panel>
+      ) : (
+        <>
+          <div className="mb-4 flex flex-wrap items-center gap-2">
+            <Select value={activeApiId} onValueChange={setSelectedApiId}>
+              <SelectTrigger className="w-56" aria-label="Select API"><SelectValue placeholder="Select API" /></SelectTrigger>
+              <SelectContent>
+                {apis.map((a) => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)}
+              </SelectContent>
+            </Select>
+            <RangePicker value={range} onChange={setRange} />
+          </div>
+
+          {isPending ? (
+            <Panel><LoadingRows rows={4} /></Panel>
+          ) : isError ? (
+            <Panel><ErrorState message={(error as Error)?.message} onRetry={() => refetch()} /></Panel>
+          ) : summary ? (
+            <div className="space-y-4">
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <MetricCard label="Total observations" value={summary.totalObservations} hint={`Window: ${summary.timeRange}`} />
+                <MetricCard label="Availability" value={summary.availability != null ? `${summary.availability.toFixed(2)}%` : "—"} t={summary.availability != null && summary.availability < 99 ? "warning" : "success"} />
+                <MetricCard label="Avg / p95 latency" value={ms(summary.avgLatencyMs)} hint={`p95: ${ms(summary.p95LatencyMs)}`} />
+                <MetricCard label="Error / timeout rate" value={`${summary.errorRate.toFixed(1)}%`} hint={`Timeouts: ${summary.timeoutRate.toFixed(1)}%`} t={summary.errorRate > 5 ? "danger" : "success"} />
+              </div>
+              <Panel title="Risk & alert summary" description={`Generated ${dateTime(summary.generatedAt)}`}>
+                <div className="grid gap-4 sm:grid-cols-3">
+                  <MetricCard label="Predictions run" value={summary.predictionCount} />
+                  <MetricCard label="High-risk predictions" value={summary.highRiskPredictions} t={summary.highRiskPredictions > 0 ? "warning" : "success"} />
+                  <MetricCard label="Open alerts" value={summary.openAlerts} t={summary.openAlerts > 0 ? "danger" : "success"} />
+                </div>
+              </Panel>
+            </div>
+          ) : (
+            <Panel><EmptyState title="No summary available" /></Panel>
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
+function DemoReportsPage() {
   const { data: events } = useSuspenseQuery({ ...historyQo() });
   const [category, setCategory] = useState<string>("all");
 

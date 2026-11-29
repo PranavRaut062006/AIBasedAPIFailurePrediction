@@ -122,6 +122,7 @@ describe("Phase 1 contracts — API mapping, riskThreshold, and testing requests
     const { toFrontendRiskThreshold, toBackendRiskThreshold } = await loadServices("false");
 
     expect(toFrontendRiskThreshold(70)).toBe(0.7);
+    expect(toFrontendRiskThreshold(50)).toBe(0.5);
     expect(toFrontendRiskThreshold(0)).toBe(0);
     expect(toFrontendRiskThreshold(1)).toBe(0.01);
     expect(toFrontendRiskThreshold(100)).toBe(1);
@@ -130,16 +131,22 @@ describe("Phase 1 contracts — API mapping, riskThreshold, and testing requests
     expect(toFrontendRiskThreshold(null)).toBe(0.7);
     expect(toFrontendRiskThreshold(undefined)).toBe(0.7);
 
-    expect(toBackendRiskThreshold(0.7)).toBe(70);
     expect(toBackendRiskThreshold(0)).toBe(0);
+    expect(toBackendRiskThreshold(0.01)).toBe(1);
+    expect(toBackendRiskThreshold(0.5)).toBe(50);
+    expect(toBackendRiskThreshold(0.7)).toBe(70);
     expect(toBackendRiskThreshold(1)).toBe(100);
     expect(toBackendRiskThreshold(1.5)).toBe(100);
     expect(toBackendRiskThreshold(-0.2)).toBe(0);
     expect(toBackendRiskThreshold(null)).toBe(70);
 
-    // Round-trip without double conversion
-    expect(toBackendRiskThreshold(toFrontendRiskThreshold(85))).toBe(85);
-    expect(toFrontendRiskThreshold(toBackendRiskThreshold(0.65))).toBe(0.65);
+    // Round-trip without double conversion across all boundary values
+    for (const backendVal of [0, 1, 50, 70, 85, 100]) {
+      expect(toBackendRiskThreshold(toFrontendRiskThreshold(backendVal))).toBe(backendVal);
+    }
+    for (const frontendVal of [0, 0.01, 0.5, 0.65, 0.7, 1]) {
+      expect(toFrontendRiskThreshold(toBackendRiskThreshold(frontendVal))).toBe(frontendVal);
+    }
   });
 
   it("Task A & B: converts riskThreshold in apis.create and apis.update requests and responses", async () => {

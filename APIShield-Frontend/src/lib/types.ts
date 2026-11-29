@@ -137,6 +137,15 @@ export interface Recommendation {
   steps: string[];
 }
 
+export interface DiagnosticFinding {
+  category: string;
+  severity: "info" | "warning" | "critical" | string;
+  certainty: "confirmed_fact" | "rule_inference" | "ml_association" | string;
+  title: string;
+  evidence: Record<string, unknown>;
+  recommendation: string;
+}
+
 export interface RootCauseAnalysis {
   id: string;
   apiId: string;
@@ -144,6 +153,10 @@ export interface RootCauseAnalysis {
   endpoint: string;
   predictionId?: string;
   currentHealth: HealthStatus;
+  overallStatus?: string;
+  timeWindow?: string;
+  summary?: string;
+  findings?: DiagnosticFinding[];
   investigatedAt: string;
   httpErrors: { code: number; count: number }[];
   latencyChangePct: number;
@@ -165,7 +178,7 @@ export interface MetricPoint {
   errorRate5xx: number;
   errorRate: number;
   timeouts: number;
-  availability: number;
+  availability: number | null;
 }
 
 export interface Alert {
@@ -193,18 +206,21 @@ export interface ExperimentRun {
   id: string;
   runId: string;
   name: string;
-  modelType: "Logistic Regression" | "Random Forest" | "XGBoost";
+  modelType: string;
   datasetVersion: string;
-  params: Record<string, string | number>;
+  params: Record<string, string | number | boolean | null>;
   startedAt: string;
   status: RunStatus;
+  isPromoted?: boolean;
+  promotionStatus?: string | null;
+  backend?: string;
   metrics: {
-    precision: number;
-    recall: number;
-    f1: number;
-    prAuc: number;
+    precision: number | null;
+    recall: number | null;
+    f1: number | null;
+    prAuc: number | null;
     leadTimeMin?: number;
-    confusion: [[number, number], [number, number]];
+    confusion?: [[number, number], [number, number]];
   } | null;
   artifacts: string[];
 }
@@ -219,8 +235,40 @@ export interface RegisteredModel {
   prAuc: number | null;
   registeredAt: string;
   status: DeploymentStatus;
+  rawStatus?: string;
+  stage?: string | null;
+  aliases?: string[];
   endpoint?: string;
   runId: string;
+}
+
+export interface ServingModelStatus {
+  modelName: string;
+  modelVersion: string | null;
+  modelType: string;
+  provenance: string;
+  isLoaded: boolean;
+  artifactExists: boolean;
+  expectedFeatures: string[];
+  candidateMetrics: Record<string, unknown> | null;
+  trainedAt: string | null;
+  healthStatus: string;
+}
+
+export interface MonitoringReportSummary {
+  apiId: string;
+  apiName: string;
+  timeRange: TimeRange;
+  totalObservations: number;
+  availability: number | null;
+  avgLatencyMs: number | null;
+  p95LatencyMs: number | null;
+  errorRate: number;
+  timeoutRate: number;
+  predictionCount: number;
+  highRiskPredictions: number;
+  openAlerts: number;
+  generatedAt: string;
 }
 
 export interface HistoryEvent {
