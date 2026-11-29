@@ -47,8 +47,8 @@ jobs:
           cache: npm
           cache-dependency-path: APIShield-Frontend/package-lock.json
 
-      - name: Install dependencies (without mutating out-of-sync lockfile)
-        run: npm install --no-package-lock
+      - name: Install dependencies
+        run: npm ci
 
       - name: Run TypeScript typecheck
         run: npx tsc --noEmit
