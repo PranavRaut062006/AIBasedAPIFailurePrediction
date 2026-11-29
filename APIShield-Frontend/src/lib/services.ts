@@ -56,6 +56,28 @@ function getCookie(name: string): string | null {
   return match && match[2] ? decodeURIComponent(match[2]) : null;
 }
 
+function extractErrorMessage(data: any, fallback: string): string {
+  if (typeof data?.error?.message === "string" && data.error.message.trim()) {
+    return data.error.message;
+  }
+  if (typeof data?.detail === "string" && data.detail.trim()) {
+    return data.detail;
+  }
+  if (Array.isArray(data?.detail) && data.detail.length > 0) {
+    const formatted = data.detail
+      .map((item: any) => {
+        if (typeof item === "string") return item;
+        const msg = typeof item?.msg === "string" ? item.msg : JSON.stringify(item);
+        const loc = Array.isArray(item?.loc) ? item.loc.filter((p: unknown) => p !== "body").join(".") : "";
+        return loc ? `${loc}: ${msg}` : msg;
+      })
+      .filter(Boolean)
+      .join("; ");
+    if (formatted) return formatted;
+  }
+  return fallback;
+}
+
 async function http<T>(path: string, init?: RequestInit): Promise<T> {
   const method = (init?.method || "GET").toUpperCase();
   const headers: Record<string, string> = {
@@ -89,7 +111,7 @@ async function http<T>(path: string, init?: RequestInit): Promise<T> {
 
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
-    const message = data?.error?.message || data?.detail || `Request failed (${res.status})`;
+    const message = extractErrorMessage(data, `Request failed (${res.status})`);
     const code = typeof data?.error?.code === "string" ? data.error.code : undefined;
     if (res.status === 401 && !path.startsWith("/api/v1/auth/")) {
       unauthorizedHandler?.();
@@ -1009,7 +1031,7 @@ const remote: typeof mock = {
 
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        const message = data?.error?.message || data?.detail || `Export failed (${res.status})`;
+        const message = extractErrorMessage(data, `Export failed (${res.status})`);
         const code = typeof data?.error?.code === "string" ? data.error.code : undefined;
         if (res.status === 401) unauthorizedHandler?.();
         throw new ServiceError(message, res.status, code);

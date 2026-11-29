@@ -17,8 +17,12 @@ export const getRouter = () => {
   setUnauthorizedHandler(() => {
     queryClient.setQueryData(qk.me, null);
     queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== "auth" });
-    if (typeof window !== "undefined" && window.location.pathname !== "/login") {
-      void router.navigate({ to: "/login" });
+    if (typeof window !== "undefined") {
+      const path = window.location.pathname;
+      if (path !== "/login" && path !== "/signup" && path !== "/forgot-password") {
+        const redirectTarget = `${path}${window.location.search}`;
+        void router.navigate({ to: "/login", search: { redirect: redirectTarget } });
+      }
     }
   });
 
