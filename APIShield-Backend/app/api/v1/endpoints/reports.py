@@ -52,6 +52,11 @@ def get_monitoring_summary(
 
 
 @router.get(
+    "/export",
+    status_code=status.HTTP_200_OK,
+    summary="Export sanitized telemetry records as CSV",
+)
+@router.get(
     "/export-csv",
     status_code=status.HTTP_200_OK,
     summary="Export sanitized telemetry records as CSV",

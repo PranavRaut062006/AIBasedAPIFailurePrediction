@@ -1,10 +1,11 @@
-import { createFileRoute, useRouter } from "@tanstack/react-router";
+import { createFileRoute, isRedirect, redirect, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { Eye, EyeOff, Loader2 } from "lucide-react";
 import { toast } from "sonner";
+import { meQo } from "@/lib/queries";
 import { isDemo, services } from "@/lib/services";
 import { AuthShell } from "@/components/auth-shell";
 import { Button } from "@/components/ui/button";
@@ -13,6 +14,17 @@ import { Label } from "@/components/ui/label";
 import { Link } from "@tanstack/react-router";
 
 export const Route = createFileRoute("/signup")({
+  beforeLoad: async ({ context }) => {
+    if (typeof window === "undefined") return;
+    try {
+      const user = await context.queryClient.ensureQueryData(meQo());
+      if (user) {
+        throw redirect({ to: "/" });
+      }
+    } catch (err) {
+      if (isRedirect(err)) throw err;
+    }
+  },
   head: () => ({
     meta: [
       { title: "Create account — APIShield" },

@@ -183,3 +183,91 @@ def test_cross_user_isolation_across_endpoints(
     )
     assert alert_patch.status_code == 404
 
+
+def test_cors_preflight_localhost_8080(client: TestClient):
+    """OPTIONS preflight from http://localhost:8080 receives valid CORS headers."""
+    response = client.options(
+        "/api/v1/auth/me",
+        headers={
+            "Origin": "http://localhost:8080",
+            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Headers": "X-CSRF-Token, Content-Type",
+        },
+    )
+    assert response.status_code == 200
+    assert response.headers.get("access-control-allow-origin") == "http://localhost:8080"
+    assert response.headers.get("access-control-allow-credentials") == "true"
+    allowed_methods = response.headers.get("access-control-allow-methods", "")
+    assert "GET" in allowed_methods
+    assert "OPTIONS" in allowed_methods
+
+
+def test_cors_unauthenticated_401_receives_cors_headers(client: TestClient):
+    """Unauthenticated 401 response on /api/v1/auth/me still includes CORS headers for http://localhost:8080."""
+    response = client.get(
+        "/api/v1/auth/me",
+        headers={"Origin": "http://localhost:8080"},
+    )
+    assert response.status_code == 401
+    assert response.headers.get("access-control-allow-origin") == "http://localhost:8080"
+    assert response.headers.get("access-control-allow-credentials") == "true"
+    exposed = response.headers.get("access-control-expose-headers", "")
+    assert "X-Request-ID" in exposed
+
+
+def test_cors_preflight_127_0_0_1_8080(client: TestClient):
+    """OPTIONS preflight and requests from http://127.0.0.1:8080 receive valid CORS headers."""
+    response = client.options(
+        "/api/v1/auth/me",
+        headers={
+            "Origin": "http://127.0.0.1:8080",
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+    assert response.status_code == 200
+    assert response.headers.get("access-control-allow-origin") == "http://127.0.0.1:8080"
+    assert response.headers.get("access-control-allow-credentials") == "true"
+
+
+def test_cors_unapproved_origin_rejected(client: TestClient):
+    """Unapproved origins do not receive Access-Control-Allow-Origin headers."""
+    unapproved_origin = "http://unapproved-malicious-domain.com"
+
+    # Preflight request from unapproved origin
+    preflight = client.options(
+        "/api/v1/auth/me",
+        headers={
+            "Origin": unapproved_origin,
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+    assert preflight.headers.get("access-control-allow-origin") is None
+
+    # Normal GET request from unapproved origin
+    get_resp = client.get(
+        "/api/v1/auth/me",
+        headers={"Origin": unapproved_origin},
+    )
+    assert get_resp.headers.get("access-control-allow-origin") is None
+
+
+def test_cors_authenticated_request_succeeds(client: TestClient, test_user: User):
+    """Authenticated request from http://localhost:8080 succeeds with CORS headers."""
+    login_resp = client.post(
+        "/api/v1/auth/login",
+        json={"email": test_user.email, "password": "ValidPassword123!"},
+        headers={"Origin": "http://localhost:8080"},
+    )
+    assert login_resp.status_code == 200
+    assert login_resp.headers.get("access-control-allow-origin") == "http://localhost:8080"
+    assert login_resp.headers.get("access-control-allow-credentials") == "true"
+
+    me_resp = client.get(
+        "/api/v1/auth/me",
+        headers={"Origin": "http://localhost:8080"},
+    )
+    assert me_resp.status_code == 200
+    assert me_resp.headers.get("access-control-allow-origin") == "http://localhost:8080"
+    assert me_resp.headers.get("access-control-allow-credentials") == "true"
+
+

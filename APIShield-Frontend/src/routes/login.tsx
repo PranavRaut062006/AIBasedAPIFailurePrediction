@@ -1,4 +1,4 @@
-import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
+import { createFileRoute, isRedirect, Link, redirect, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
@@ -6,7 +6,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { Eye, EyeOff, Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { qk } from "@/lib/queries";
+import { meQo, qk } from "@/lib/queries";
 import { isDemo, services } from "@/lib/services";
 import { AuthShell } from "@/components/auth-shell";
 import { Button } from "@/components/ui/button";
@@ -17,6 +17,17 @@ export const Route = createFileRoute("/login")({
   validateSearch: (search: Record<string, unknown>): { redirect?: string } => {
     const raw = search["redirect"];
     return typeof raw === "string" && raw.startsWith("/") ? { redirect: raw } : {};
+  },
+  beforeLoad: async ({ context }) => {
+    if (typeof window === "undefined") return;
+    try {
+      const user = await context.queryClient.ensureQueryData(meQo());
+      if (user) {
+        throw redirect({ to: "/" });
+      }
+    } catch (err) {
+      if (isRedirect(err)) throw err;
+    }
   },
   head: () => ({
     meta: [

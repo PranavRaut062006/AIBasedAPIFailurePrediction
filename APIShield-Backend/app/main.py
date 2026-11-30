@@ -22,6 +22,17 @@ from app.services.monitoring_service import monitoring_service
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info(f"Starting {settings.PROJECT_NAME} v{settings.VERSION} [{settings.ENVIRONMENT}]")
+    try:
+        import app.models
+        from app.db.base import Base
+        from app.db.session import engine
+        from app.db.seed import seed_demo_data
+        Base.metadata.create_all(bind=engine)
+        logger.info("Database tables verified/created successfully.")
+        seed_demo_data()
+    except Exception as db_err:
+        logger.warning(f"Database schema auto-creation notice: {db_err}")
+
     if settings.MONITORING_ENABLED and settings.ENVIRONMENT != "testing":
         monitoring_service.start()
         SCHEDULER_RUNNING.set(1)
@@ -49,6 +60,7 @@ app.add_middleware(RequestIdMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
+    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$" if settings.ENVIRONMENT != "production" else None,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],

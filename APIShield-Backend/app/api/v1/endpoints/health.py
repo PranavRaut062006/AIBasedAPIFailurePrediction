@@ -9,6 +9,14 @@ def utcnow_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+@router.get("/health", summary="Basic Health Check")
+def health_basic():
+    return {
+        "status": "healthy",
+        "timestamp": utcnow_iso(),
+    }
+
+
 @router.get("/health/live", summary="Process Liveness Check")
 def health_live():
     """

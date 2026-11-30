@@ -92,6 +92,13 @@ def get_api(
     return to_api_response(api)
 
 
+@router.put(
+    "/{api_id}",
+    response_model=ApiEndpointResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Update an existing saved API endpoint",
+    dependencies=[Depends(verify_csrf)],
+)
 @router.patch(
     "/{api_id}",
     response_model=ApiEndpointResponse,

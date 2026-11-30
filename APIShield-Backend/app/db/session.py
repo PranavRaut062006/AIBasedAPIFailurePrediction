@@ -4,19 +4,42 @@ from sqlalchemy.orm import sessionmaker, Session
 from app.core.config import settings
 from app.core.logging import logger
 
-connect_args = {}
-if settings.DATABASE_URL.startswith("sqlite"):
-    connect_args["check_same_thread"] = False
-elif "postgres" in settings.DATABASE_URL:
-    # Set a 3-second connect timeout for postgres so offline DB fails fast
-    connect_args["connect_timeout"] = 3
+def _init_engine():
+    db_url = settings.DATABASE_URL
+    conn_args = {}
+    if db_url.startswith("sqlite"):
+        conn_args["check_same_thread"] = False
+    elif "postgres" in db_url:
+        conn_args["connect_timeout"] = 3
 
-engine = create_engine(
-    settings.DATABASE_URL,
-    echo=settings.DATABASE_ECHO,
-    connect_args=connect_args,
-    pool_pre_ping=True,
-)
+    eng = create_engine(
+        db_url,
+        echo=settings.DATABASE_ECHO,
+        connect_args=conn_args,
+        pool_pre_ping=True,
+    )
+
+    # Academic demo / local fallback: If PostgreSQL is unreachable, fall back to SQLite
+    if "postgres" in db_url and settings.ENVIRONMENT != "production":
+        try:
+            with eng.connect() as conn:
+                conn.execute(text("SELECT 1"))
+        except Exception as exc:
+            logger.warning(
+                f"PostgreSQL connection to {db_url.split('@')[-1] if '@' in db_url else 'configured host'} failed: {type(exc).__name__}. "
+                "Falling back to local SQLite database (sqlite:///./apishield.db) for academic demonstration."
+            )
+            return create_engine(
+                "sqlite:///./apishield.db",
+                echo=settings.DATABASE_ECHO,
+                connect_args={"check_same_thread": False},
+                pool_pre_ping=True,
+            )
+
+    return eng
+
+
+engine = _init_engine()
 
 SessionLocal = sessionmaker(
     autocommit=False,

@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, Outlet, useNavigate, useRouterState, type ErrorComponentProps } from "@tanstack/react-router";
+import { isRedirect, Link, Outlet, useNavigate, useRouterState, type ErrorComponentProps } from "@tanstack/react-router";
 import { toast } from "sonner";
 import {
   Activity,
@@ -20,9 +20,9 @@ import {
   Settings,
   ShieldCheck,
 } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn, isCancellationError } from "@/lib/utils";
 import { meQo, qk } from "@/lib/queries";
-import { services } from "@/lib/services";
+import { ServiceError, services } from "@/lib/services";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import {
@@ -54,13 +54,24 @@ function UserMenu({ align }: { align?: "end" | "start" }) {
     if (signingOut) return;
     setSigningOut(true);
     try {
-      await services.auth.logout();
+      try {
+        await services.auth.logout();
+      } catch (err) {
+        if (!(err instanceof ServiceError && err.status === 401)) {
+          throw err;
+        }
+      }
       queryClient.setQueryData(qk.me, null);
+      queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== "auth" });
       queryClient.clear();
       toast.success("Signed out");
       await navigate({ to: "/login" });
     } catch (err) {
+      queryClient.setQueryData(qk.me, null);
+      queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== "auth" });
+      queryClient.clear();
       toast.error(err instanceof Error ? err.message : "Failed to sign out");
+      await navigate({ to: "/login" });
     } finally {
       setSigningOut(false);
     }
@@ -245,6 +256,22 @@ export function PagePending() {
 }
 
 export function PageError({ error, reset }: ErrorComponentProps) {
+  if (isRedirect(error)) {
+    throw error;
+  }
+  if (isCancellationError(error)) {
+    return null;
+  }
+  if (error instanceof ServiceError && error.status === 401) {
+    if (typeof window !== "undefined") {
+      const path = window.location.pathname;
+      if (path !== "/login" && path !== "/signup" && path !== "/forgot-password") {
+        const redirectTarget = `${path}${window.location.search}`;
+        window.location.href = `/login?redirect=${encodeURIComponent(redirectTarget)}`;
+      }
+    }
+    return null;
+  }
   console.error(error);
   return <ErrorState {...(error instanceof Error ? { message: error.message } : {})} onRetry={reset} />;
 }

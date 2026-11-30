@@ -717,7 +717,14 @@ const remote: typeof mock = {
       }
     },
     logout: async () => {
-      await http("/api/v1/auth/logout", { method: "POST" });
+      try {
+        await http("/api/v1/auth/logout", { method: "POST" });
+      } catch (err) {
+        if (err instanceof ServiceError && err.status === 401) {
+          return;
+        }
+        throw err;
+      }
     },
     requestReset: async () => {
       throw new ServiceError("Password recovery is not supported by the backend.", 501, "NOT_IMPLEMENTED");

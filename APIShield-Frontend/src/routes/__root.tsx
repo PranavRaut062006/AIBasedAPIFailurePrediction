@@ -6,6 +6,7 @@ import {
   useRouter,
   HeadContent,
   Scripts,
+  isRedirect,
   type ErrorComponentProps,
 } from "@tanstack/react-router";
 import { useEffect, type ReactNode } from "react";
@@ -13,6 +14,7 @@ import { Toaster } from "@/components/ui/sonner";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
+import { isCancellationError } from "../lib/utils";
 
 function NotFoundComponent() {
   return (
@@ -37,6 +39,12 @@ function NotFoundComponent() {
 }
 
 function ErrorComponent({ error, reset }: ErrorComponentProps) {
+  if (isRedirect(error)) {
+    throw error;
+  }
+  if (isCancellationError(error)) {
+    return null;
+  }
   console.error(error);
   const router = useRouter();
   useEffect(() => {
